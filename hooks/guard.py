@@ -367,7 +367,7 @@ def check_search(pattern):
     name = os.path.basename(re.sub(r"\\(.)", r"\1", pattern)).replace("[^", "[!")
     if pattern.startswith("!") or not name.strip("*"):
         return
-    samples = SEARCHED + SAID * bool(name.rsplit(".", 1)[0].strip("*"))
+    samples = SEARCHED + SAID * (not re.fullmatch(r"\*+\.\w+", name))
     if SECRET_NAME.fullmatch(name) or any(fnmatch.fnmatch(secret, name) for secret in samples):
         raise Refused(f"{pattern} finds files that hold secrets, and an AI does not read them. {USER_CAN}")
 

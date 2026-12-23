@@ -97,7 +97,7 @@ is deny "$(ask "$real" Grep '{"pattern": "x", "glob": "*.{md,key}"}')" "Grep wit
 is pass "$(ask "$real" Grep '{"pattern": ".env", "glob": "*.{md,json}"}')" "Grep for the text .env"
 is pass "$(ask "$real" Grep '{"pattern": "x", "glob": "**/*"}')" "Grep with the glob **/*"
 is pass "$(ask "$real" Grep '{"pattern": "x", "glob": "!*.key"}')" "Grep without *.key"
-for name in secrets.json .env.production '*.p12' .netrc 'secret*' 'sec*' 's*.json' '\\.env' '!*.md .env' '!x,.env' '*.md .env'; do
+for name in secrets.json .env.production '*.p12' .netrc 'secret*' 'sec*' '.cred*' '*.cred*' 's*.json' '\\.env' '!*.md .env' '!x,.env' '*.md .env'; do
     is deny "$(ask "$real" Grep "{\"pattern\": \"x\", \"glob\": \"$name\"}")" "Grep with the glob $name"
 done
 run deny $'cat <<EOF\nEOF\r\nx\nEOF\ncat .env'
