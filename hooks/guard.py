@@ -34,13 +34,13 @@ WRAPPERS = {
 SSH_VALUES = "-b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w".split()
 GIT_VALUES = "-C -c --git-dir --work-tree --namespace --config-env --exec-path".split()
 USER_CAN = "If it is really needed, ask the user to run it."
-# Names a search pattern is tried on. The second list only counts for a pattern that says so itself: *.json is no search
-# for secrets.json.
+# Names a search pattern is tried on. The second list does not count for a pattern that only names a kind of file: *.json
+# is no search for secrets.json.
 SEARCHED = (".env .env.local id_rsa id_dsa id_ecdsa id_ed25519 x.key x.p12 x.pfx x.jks x.keystore .netrc .pgpass "
             ".git-credentials").split()
 SAID = ".credentials.json secrets.json secrets.yaml secrets.yml secrets.toml secrets.properties secret.json".split()
 # After these, bash still reads a word such as `case` as its own.
-KEYWORDS = set("then else do elif if while until ! {".split())
+KEYWORDS = set("then else do elif if while until ! { time coproc".split())
 MOST = 5000   # names a pattern may stand for
 
 
@@ -364,10 +364,10 @@ def check_text(text, folder, root, remote=False):
 
 
 def check_search(pattern):
-    name = os.path.basename(pattern)
+    name = os.path.basename(re.sub(r"\\(.)", r"\1", pattern)).replace("[^", "[!")
     if pattern.startswith("!") or not name.strip("*"):
         return
-    samples = SEARCHED + SAID * bool(re.search("secret|cred", name))
+    samples = SEARCHED + SAID * bool(name.rsplit(".", 1)[0].strip("*"))
     if SECRET_NAME.fullmatch(name) or any(fnmatch.fnmatch(secret, name) for secret in samples):
         raise Refused(f"{pattern} finds files that hold secrets, and an AI does not read them. {USER_CAN}")
 

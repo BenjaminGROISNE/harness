@@ -30,6 +30,11 @@ try passes "gitleaks is not installed" "a plain file passes, and the missing sca
 echo "key=$token" >b.txt; git add .
 try refused "b.txt: a line looks like a login" "a token is refused"
 out=$(PATH=$work/bin git commit -m x 2>&1); [[ $out != *"$token"* ]] && echo "ok   the token is not printed" || { echo "FAIL token printed"; failed=1; }
+repo; printf 'a\0key=%s\n' "$token" >b.bin; git add .; try refused "b.bin: a line looks like a login" "a token in a binary file is refused"
+tool gitleaks 'sleep 5'
+repo; echo "key=$token" >b.txt; git add .
+HARNESS_CHECK_SECONDS=1 try refused "b.txt: a line looks like a login" "a token is refused when gitleaks is too slow"
+rm "$work/bin/gitleaks"
 repo; echo A=1 >.env; git add -f .env; try refused ".env: a file with this name" ".env is refused"
 repo; echo A= >.env.example; git add .; try passes "" ".env.example passes"
 repo; printf 'a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> x\n' >a.txt; git add .

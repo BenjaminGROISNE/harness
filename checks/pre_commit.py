@@ -17,7 +17,7 @@ from guard import SECRET_NAME  # noqa: E402
 
 SECONDS = int(os.environ.get("HARNESS_CHECK_SECONDS", "20"))
 SCRIPTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
-# For a computer without gitleaks: the logins an AI is most likely to paste, by their fixed beginnings.
+# Looked for even when gitleaks is there, which may be too slow or skip a file: the logins an AI is most likely to paste, by their fixed beginnings.
 TOKEN = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{36}|\bgithub_pat_\w{40}|\bsk-(ant|proj)-[\w-]{20}"
     r"|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{35}|\bxox[abprs]-[\w-]{20}|\bglpat-[\w-]{20}|\btskey-[a-z]+-\w{10}")
@@ -37,7 +37,7 @@ def added_lines():
     name = ""
     in_header = False
     for line in git("-c", "core.quotePath=false", "diff", "--cached", "-U0", "--no-ext-diff", "--no-color",
-                    "--src-prefix=a/", "--dst-prefix=b/").split("\n"):
+                    "--text", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/").split("\n"):
         if line.startswith("diff --git "):
             in_header = True
         elif line.startswith("@@"):
@@ -114,7 +114,7 @@ def main():
     else:
         notes.append("gitleaks is not installed: only the best-known kinds of token were looked for")
     for name, line in added_lines():
-        if not scanner and TOKEN.search(line):
+        if TOKEN.search(line):
             problems.append(f"{name}: a line looks like a login or a private key")   # never the line itself
         if re.match(r"(<{7}|>{7}) ", line):
             problems.append(f"{name}: a conflict marker is left")
