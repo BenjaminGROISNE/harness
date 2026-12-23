@@ -34,7 +34,13 @@ WRAPPERS = {
 SSH_VALUES = "-b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w".split()
 GIT_VALUES = "-C -c --git-dir --work-tree --namespace --config-env --exec-path".split()
 USER_CAN = "If it is really needed, ask the user to run it."
-SEARCHED = (".env", ".env.local", "id_rsa", "id_ed25519", "x.key")
+# Names a search pattern is tried on. The second list only counts for a pattern that says so itself: *.json is no search
+# for secrets.json.
+SEARCHED = (".env .env.local id_rsa id_dsa id_ecdsa id_ed25519 x.key x.p12 x.pfx x.jks x.keystore .netrc .pgpass "
+            ".git-credentials").split()
+SAID = ".credentials.json secrets.json secrets.yaml secrets.yml secrets.toml secrets.properties secret.json".split()
+# After these, bash still reads a word such as `case` as its own.
+KEYWORDS = set("then else do elif if while until ! {".split())
 MOST = 5000   # names a pattern may stand for
 
 
@@ -95,7 +101,7 @@ class Reader:
 
     def word(self, command):
         value, quoted = "", False
-        while self.at < len(self.text) and self.text[self.at] not in " \t\r\n;&|()<>":
+        while self.at < len(self.text) and self.text[self.at] not in " \t\n;&|()<>":
             if self.ahead("$(") or self.ahead("`"):
                 value += self.substitution(command)
             elif self.ahead("\\\n"):
@@ -153,7 +159,7 @@ class Reader:
         done, current, heredocs, depth, cases = [], Command(), [], 0, []
         while self.at < len(self.text):
             char = self.text[self.at]
-            if char in " \t\r":
+            if char in " \t":
                 self.at += 1
             elif self.ahead("\\\n"):
                 self.at += 2
@@ -182,7 +188,7 @@ class Reader:
                 word, quoted = self.word(current)
                 if re.fullmatch(r"\d+|\{\w+\}", word) and self.text[self.at:self.at + 1] in ("<", ">"):
                     continue   # the number of a redirect: 2>
-                if not quoted and all(before in WRAPPERS for before in current.words):
+                if not quoted and all(before in KEYWORDS for before in current.words):
                     if word == "case":
                         cases.append(depth)
                     elif word == "esac" and cases:
@@ -227,7 +233,7 @@ def absolute(path, folder):
 
 
 def check_secret(word, folder):
-    for path in braces(word):
+    for path in braces(word.rstrip("\r")):
         full = absolute(path, folder)
         names = {path, full or path}
         if full and re.search(r"[*?\[]", path):
@@ -357,6 +363,15 @@ def check_text(text, folder, root, remote=False):
     check(Reader(text).commands(), folder, root, remote)
 
 
+def check_search(pattern):
+    name = os.path.basename(pattern)
+    if pattern.startswith("!") or not name.strip("*"):
+        return
+    samples = SEARCHED + SAID * bool(re.search("secret|cred", name))
+    if SECRET_NAME.fullmatch(name) or any(fnmatch.fnmatch(secret, name) for secret in samples):
+        raise Refused(f"{pattern} finds files that hold secrets, and an AI does not read them. {USER_CAN}")
+
+
 def main():
     call = json.load(sys.stdin)
     asked = call.get("tool_input") or {}
@@ -369,16 +384,14 @@ def main():
             for word in (asked.get("file_path"), asked.get("path")):
                 if word:
                     check_secret(word, folder)
-            for pattern in braces(asked.get("glob") or ""):
-                name = os.path.basename(pattern)
-                if pattern.startswith("!") or not name.strip("*"):
-                    continue
-                if SECRET_NAME.fullmatch(name) or any(fnmatch.fnmatch(secret, name) for secret in SEARCHED):
-                    raise Refused(f"{pattern} finds files that hold secrets, and an AI does not read them. {USER_CAN}")
+            # One glob may hold several patterns, set apart by spaces or commas.
+            for pattern in re.split(r"[\s,]+", " ".join(braces(asked.get("glob") or ""))):
+                check_search(pattern)
     except Refused as why:
         print(why)
     except Exception as problem:   # a command that cannot be read is not waved through
         print(f"the guard could not read this command ({type(problem).__name__}). Write it more simply. {USER_CAN}")
 
 
-main()
+if __name__ == "__main__":
+    main()

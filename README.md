@@ -51,7 +51,26 @@ In Claude Code they are named `/harness:<skill>`, so a project's own `/test` kee
 
 A project that already runs its own copy of a hook keeps it: in Claude Code the shared one then stays quiet. `guard` is
 the exception, and always runs.
+It stops slips, not a command written to get around it: a secret's path in a variable, or bash syntax cut in unusual
+places, goes through.
 A hook that fails lets the action through. They guide an AI; they are not a security barrier.
+
+## Checks before a commit
+
+Hooks guide one AI; this stops a bad commit whoever makes it. It is turned on per repository (and per submodule):
+
+```bash
+checks/install.sh ~/path/to/repository
+checks/install.sh --uninstall ~/path/to/repository
+```
+
+- Looks at the staged files only: secrets, conflict markers, then the project's own prettier and eslint, `shellcheck` for
+  `.sh` and `ruff` for `.py`. Nothing is rewritten.
+- Install [gitleaks](https://github.com/gitleaks/gitleaks) for the secret scan (`mise use -g gitleaks`). Without it, only
+  secret file names and the best-known kinds of token are caught.
+- A tool that is missing, or slower than 20 seconds (`HARNESS_CHECK_SECONDS`), is named and lets the commit through.
+- It writes only in `.git/hooks`. A pre-commit hook that was there is kept and runs first.
+- Types, builds and tests are left to CI. `git commit --no-verify` skips the checks: that is the user's decision.
 
 ## At work
 
@@ -62,7 +81,7 @@ A hook that fails lets the action through. They guide an AI; they are not a secu
 ## Change it
 
 ```bash
-bash tests/guard.test.sh & bash tests/hooks.test.sh & bash tests/install.test.sh & wait
+for test in tests/*.test.sh; do bash "$test" & done; wait
 ```
 
 `install.test.sh` works in a throwaway home folder.
