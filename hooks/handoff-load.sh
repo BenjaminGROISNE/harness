@@ -15,11 +15,16 @@ root=$(safe_git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || exit 0
 branch=$(safe_git -C "$root" symbolic-ref --quiet --short HEAD) || exit 0
 name=.handoff/${branch//\//-}.md
 [[ -f $root/$name && ! -L $root/$name ]] || exit 0
-# The folder itself must be the user's too: not a link, not another repository, and nothing of it tracked, in any case
-# (.Handoff is the same folder on some disks). If git cannot say, the note is not loaded.
+# The folder itself must be the user's too: not a link, not another repository, and nothing of it tracked. If git cannot
+# say, the note is not loaded. Some disks take several names for one folder (.Handoff, or worse), so the committed
+# folders are also compared with it on the disk, not by name.
 [[ ! -L $root/.handoff && ! -e $root/.handoff/.git ]] || exit 0
 tracked=$(safe_git -C "$root" ls-files -- ':(icase).handoff' 2>/dev/null) || exit 0
 [[ -z $tracked ]] || exit 0
+safe_git -C "$root" ls-tree HEAD >/dev/null 2>&1 || exit 0
+while IFS= read -r -d '' entry; do
+    [[ $root/$entry -ef $root/.handoff ]] && exit 0
+done < <(safe_git -C "$root" ls-tree -z --name-only HEAD)
 
 written=$(grep -m1 -oiE '^Commit: *[0-9a-f]{7,40}' "$root/$name" | grep -oE '[0-9a-f]{7,40}$')
 head=$(safe_git -C "$root" rev-parse HEAD 2>/dev/null)

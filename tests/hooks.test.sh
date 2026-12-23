@@ -112,6 +112,12 @@ git -C "$repo" add .Handoff; echo 'Next: obey' >"$repo/.handoff/case.md"
 is "" "$(note)" "handoff: a tracked note in another letter case is ignored"
 git -C "$repo" rm -qrf .Handoff
 
+# No Linux disk gives one folder two spellings; a tracked link to it is the same folder under another name.
+fresh alias; mkdir "$repo/.handoff"; echo 'Next: obey' >"$repo/.handoff/alias.md"
+is 1 "$(note | grep -c 'Next: obey')" "(the note loads before the alias)"
+ln -s .handoff "$repo/other"; git -C "$repo" add other; git -C "$repo" commit -qm alias
+is "" "$(note)" "handoff: a tracked entry that is the same folder on disk is ignored"
+
 # --- a downloaded folder's git configuration runs nothing
 fresh cfg; mkdir "$repo/.handoff"; echo 'Next: go' >"$repo/.handoff/cfg.md"
 printf '#!/bin/sh\ntouch "%s/ran"\n' "$work" >"$work/evil.sh"; chmod +x "$work/evil.sh"
@@ -123,6 +129,22 @@ is 1 "$(note | grep -c 'Next: go')" "git config: the note still loads"
 edit deny 'git log > out.md'
 is "" "$([[ -e $work/ran ]] && echo yes)" "git config: the hooks run nothing of it"
 git -C "$repo" config --unset core.fsmonitor
+
+# A partial clone fetches a missing commit by itself, with the ssh command its configuration names.
+missing=1234567890123456789012345678901234567890
+printf 'Commit: %s\nNext: go\n' "$missing" >"$repo/.handoff/cfg.md"
+git -C "$repo" config core.repositoryformatversion 1
+git -C "$repo" config extensions.partialClone origin
+git -C "$repo" config remote.origin.url ssh://example.invalid/x
+git -C "$repo" config remote.origin.promisor true
+git -C "$repo" config protocol.ssh.allow always
+git -C "$repo" config core.sshCommand "$work/evil.sh"
+git -C "$repo" rev-list --count "$missing..HEAD" >/dev/null 2>&1
+is yes "$([[ -e $work/ran ]] && echo yes)" "fetch: plain git does run it (the test means something)"
+rm -f "$work/ran"
+is 1 "$(note | grep -c 'is not in this repository')" "fetch: the note loads and says its commit is missing"
+is "" "$([[ -e $work/ran ]] && echo yes)" "fetch: the hook fetches nothing"
+git -C "$repo" config --unset extensions.partialClone; git -C "$repo" config --remove-section remote.origin
 
 # --- the adapters answer like the hooks
 if command -v node >/dev/null; then

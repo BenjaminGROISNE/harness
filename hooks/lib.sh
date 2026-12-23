@@ -16,8 +16,10 @@ add_context() {
 }
 
 # git without what a downloaded folder's own configuration could make it run: a hook runs before the user looks.
+# Fetching is off too, through the environment, which that configuration cannot override: a missing commit would
+# otherwise be fetched with the ssh command or transport the folder names.
 safe_git() {
-    git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c safe.bareRepository=explicit "$@"
+    GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c safe.bareRepository=explicit "$@"
 }
 
 # A project that already runs its own copy of a hook keeps it, and the shared one stays quiet.
