@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Cases for the hooks: `bash tests/hooks.test.sh`. Run it as a file: typed inline, the live hook refuses the command for
+# the strings it carries.
+set -uo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+export TMPDIR=$work/tmp; mkdir -p "$TMPDIR"
+unset CLAUDE_PROJECT_DIR
+fail=0
+
+is() { # <expected> <got> <name>
+    if [[ $1 == "$2" ]]; then echo "ok   $3"; else echo "FAIL $3: want '$1', got '$2'"; fail=1; fi
+}
+answer() { jq -r '.hookSpecificOutput.permissionDecision // "pass"' 2>/dev/null | grep . || echo pass; }
+
+repo=$work/repo; mkdir -p "$repo/build" "$work/plain"
+git -C "$repo" init -q -b main
+git -C "$repo" config user.email t@example.com; git -C "$repo" config user.name t
+echo build/ >"$repo/.gitignore"
+
+# --- no-inplace-edit
+edit() { # <deny|pass> <command>
+    is "$1" "$(jq -n --arg c "$2" --arg d "$repo" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}' \
+        | "$here/hooks/no-inplace-edit.sh" | answer)" "edit: ${2%%$'\n'*}"
+}
+edit deny 'sed -i s/a/b/ x.java'
+edit pass 'sed -n 1,5p x.java'
+edit deny 'cd a && sed -E -i.bak s/a/b/ pom.xml'
+edit deny 'perl -pi -e s/a/b/ f.md'
+edit deny $'cat > a.md <<EOF\nbody\nEOF'
+edit deny 'cat x > "a.md"'
+edit pass 'echo hi > /tmp/x.md'
+edit pass 'echo hi > "/tmp/x.md"'
+edit pass 'mvn test 2>&1 | tee /tmp/claude-1000/log.txt'
+edit deny 'git log > out.md'
+edit deny 'git log | tee -a out.md'
+edit pass 'echo x 2>&1 >/dev/null'
+edit pass "echo hi > $work/plain/x.md"
+edit pass 'echo hi > build/x.json'
+edit pass 'echo hi > $OUT/x.json'
+edit deny $'git commit -m "$(cat <<\'EOF\'\nmentions sed -i and > x.md\nEOF\n)" && sed -i s/a/b/ y.java'
+edit pass $'git commit -m "$(cat <<\'EOF\'\nmentions sed -i and > x.md\nEOF\n)" && git log -1'
+edit deny $'jq . <<<"$x"\ngit log > out.md'
+edit deny $'python3 - <<EOF\nopen("a.java", "w").write("x")\nEOF'
+edit pass $'python3 - <<EOF\nprint(open("a.java").read())\nEOF'
+
+# --- a project with its own copy keeps it
+mkdir -p "$repo/.claude"; echo '{"hooks":{"x":"$D/tools/hooks/no-inplace-edit.sh"}}' >"$repo/.claude/settings.json"
+is pass "$(jq -n '{tool_input: {command: "sed -i s/a/b/ x.java"}}' \
+    | CLAUDE_PROJECT_DIR=$repo "$here/hooks/no-inplace-edit.sh" | answer)" "edit: the project's own hook wins"
+rm -r "$repo/.claude"
+
+# --- read-range-hint
+seq 400 >"$work/long.txt"; seq 10 >"$work/short.txt"; seq 400 >"$work/long file.txt"
+read_() { # <deny|pass> <name> <tool> <input json>
+    is "$1" "$(jq -n --arg t "$3" --argjson i "$4" --arg d "$work" '{session_id: "s1", cwd: $d, tool_name: $t, tool_input: $i}' \
+        | "$here/hooks/read-range-hint.sh" | answer)" "read: $2"
+}
+read_ pass "a short file" Read "{\"file_path\": \"$work/short.txt\"}"
+read_ pass "a range" Read "{\"file_path\": \"$work/long.txt\", \"offset\": 5}"
+read_ deny "a long file, first time" Read "{\"file_path\": \"$work/long.txt\"}"
+read_ pass "a long file, second time" Read "{\"file_path\": \"$work/long.txt\"}"
+read_ deny "a name with a space" Read "{\"file_path\": \"$work/long file.txt\"}"
+rm -rf "$TMPDIR"/harness-*
+read_ deny "cat of a long file, relative" Bash '{"command": "cd x; cat long.txt"}'
+read_ pass "cat into a pipe seen before" Bash '{"command": "cat long.txt | head"}'
+read_ pass "a missing file" Read '{"file_path": "/nowhere/x"}'
+
+# --- background-work
+is "PostToolUse" "$(echo '{"tool_input":{"run_in_background":true}}' | "$here/hooks/background-work.sh" \
+    | jq -r .hookSpecificOutput.hookEventName)" "background: reminder"
+is "" "$(echo '{"tool_input":{}}' | "$here/hooks/background-work.sh")" "background: silent otherwise"
+
+# --- handoff-load
+note() { # [source]
+    jq -n --arg d "$repo" --arg s "${1:-startup}" '{cwd: $d, source: $s}' | "$here/hooks/handoff-load.sh" \
+        | jq -r .hookSpecificOutput.additionalContext
+}
+git -C "$repo" add .gitignore; git -C "$repo" commit -qm one
+is "" "$(note)" "handoff: no note"
+git -C "$repo" switch -qc feat/x; mkdir -p "$repo/.handoff"
+head=$(git -C "$repo" rev-parse --short HEAD)
+printf '# Handoff\nCommit: %s\nNext: go\n' "$head" >"$repo/.handoff/feat-x.md"
+is 1 "$(note | grep -c 'written for the current commit')" "handoff: current"
+is 1 "$(note clear | grep -c 'Next: go')" "handoff: after /clear"
+is "" "$(note compact)" "handoff: silent after a compaction"
+git -C "$repo" commit -q --allow-empty -m two
+is 1 "$(note | grep -c '1 commit(s) came since')" "handoff: out of date"
+echo 'Next: go' >"$repo/.handoff/feat-x.md"
+is 1 "$(note | grep -c 'names no commit')" "handoff: no commit named"
+git -C "$repo" add .handoff; git -C "$repo" commit -qm three
+is "" "$(note)" "handoff: a tracked note is ignored"
+
+# --- the adapters answer like the hooks
+if command -v node >/dev/null; then
+    is "true undefined" "$(cd "$repo" && node --input-type=module -e '
+        const pi = (await import(process.argv[1] + "/adapters/pi.js")).default
+        let hook; pi({ on: (_, f) => { hook = f } })
+        const a = await hook({ toolName: "bash", input: { command: "sed -i s/a/b/ x.md" } }, { cwd: process.cwd() })
+        const b = await hook({ toolName: "bash", input: { command: "ls" } }, { cwd: process.cwd() })
+        console.log(a.block, b)' "$here")" "adapter: Pi"
+    is "refused passed" "$(cd "$repo" && node --input-type=module -e '
+        const plugin = (await import(process.argv[1] + "/adapters/opencode.js")).default
+        let hook; await plugin.setup({ tool: { hook: async (_, f) => { hook = f } } })
+        const run = (command) => { try { hook({ tool: "bash", input: { command }, sessionID: "s" }); return "passed" } catch { return "refused" } }
+        console.log(run("sed -i s/a/b/ x.md"), run("ls"))' "$here")" "adapter: opencode"
+fi
+exit $fail

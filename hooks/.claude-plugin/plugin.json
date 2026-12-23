@@ -1,0 +1,9 @@
+{
+  "name": "harness-hooks",
+  "description": "Refuses in-place shell edits, asks for ranges on long files, keeps work going during long commands, loads the handoff note.",
+  "author": {
+    "name": "BenjaminGROISNE",
+    "url": "https://github.com/BenjaminGROISNE"
+  },
+  "hooks": "./claude.json"
+}

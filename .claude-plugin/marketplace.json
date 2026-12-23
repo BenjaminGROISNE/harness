@@ -1,16 +1,22 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
-  "name": "phased-workflow",
-  "description": "A phased, review-before-commit way of working with Claude Code, for any project.",
+  "name": "harness",
+  "description": "One way of working for every project and every AI.",
   "owner": {
     "name": "BenjaminGROISNE",
     "url": "https://github.com/BenjaminGROISNE"
   },
   "plugins": [
     {
-      "name": "phased-workflow",
-      "description": "Working rules, phase recaps, quick checks, focused test runs and Java import cleanup.",
+      "name": "harness",
+      "description": "Skills: handoff notes, phase recaps, quick checks, focused test runs, Java import cleanup.",
       "source": "./",
+      "category": "productivity"
+    },
+    {
+      "name": "harness-hooks",
+      "description": "Hooks: no in-place shell edits, ranges on long files, no idle waiting, handoff note at the start.",
+      "source": "./hooks",
       "category": "productivity"
     }
   ]

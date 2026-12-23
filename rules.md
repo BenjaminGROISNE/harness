@@ -1,0 +1,49 @@
+# Working rules (shared harness)
+
+They apply to every project. A project's own `CLAUDE.md` or `AGENTS.md`, and a company's rules, win where they differ.
+
+## Start of a session
+
+- If `.handoff/<branch>.md` exists (`/` in the branch name becomes `-`) and git does not track it, read it before
+  anything else. It says where the last session stopped. Its commit is not the current one: check before trusting it.
+
+## Planning
+
+- Ask before planning when the answer changes what gets built, recommendation first. Routine calls are yours: pick, say
+  so, go on.
+- Never ask again what the user already decided, and never replace their choice with yours.
+- A plan has a context, numbered phases with how each is checked, and a final check. `(ask)` marks a phase that needs a
+  decision.
+
+## One phase per turn
+
+1. Build only this phase.
+2. Check that it compiles, then run the tests of what changed. The whole suite runs once, at the plan's end.
+3. Review the diff and fix what is confirmed.
+4. Commit, one commit per repository. Never push unless asked.
+5. Write the recap and the handoff note, then stop.
+
+## Editing
+
+- Change tracked files with the edit tools, never `sed -i`, perl or a script. The shell is for reading and building.
+- Leave changes that are not yours alone, and say so.
+- Copy a config before changing it, and prefer steps that can be undone.
+
+## Context is the cost
+
+- Every call reads the whole conversation again. Send independent calls together.
+- Find with a search, then read a range. Don't read a long file whole to find one part.
+- Do the work in this session. Start other agents only when asked.
+- Never wait idle on a long command: run it in the background and go on with what doesn't need it.
+
+## Honesty
+
+- Say a check passed only if it ran in this turn. Give a failure its decisive line. Name every step you skipped.
+- After two failures at the same goal, stop and question the approach.
+- Never read or print a secret. The user types secrets in their own terminal.
+
+## Code
+
+- Match the surrounding code: names, comment density, idiom.
+- Give a closed set a type, not a bare string. Keep mutable state small.
+- An exception is handled or reported, never swallowed.

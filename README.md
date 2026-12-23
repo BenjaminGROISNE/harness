@@ -1,51 +1,66 @@
-# phased-workflow
+# harness
 
-A Claude Code plugin for a phased, review-before-commit way of working, in any project.
+One way of working for every project, on every computer, with Claude Code, Codex, opencode and Pi.
 
-| Skill | What it does |
-|---|---|
-| `/working-rules` | The rules: ask before planning, one phase per turn, the phase loop, plan format, editing, context cost, code style |
-| `/init-rules` | Writes those rules into the current project's `CLAUDE.md`, with its build and test commands filled in |
-| `/quick-check` | Compile check of the uncommitted files: the IDE's MCP tools when connected, else the build tool |
-| `/test [module] [Class#method]` | One module's or one test's run (Maven, Gradle, npm, Cargo, Go, pytest); totals and failures only |
-| `/unused-imports` | Lists and removes the unused or repeated imports of changed Java files (script bundled) |
-| `/phase-recap` | End-of-phase recap: changed (commit hashes), verified, to test, and a `/compact` line |
+| Part | What it is | Where it goes |
+|---|---|---|
+| `rules.md` | Short working rules, read at the start of every session | `~/.claude/rules/harness.md` (link); a marked block in the `AGENTS.md` of the others |
+| `skills/` | Commands the AI can run (below) | Claude Code: plugin `harness`; the others: links in `~/.agents/skills` |
+| `hooks/` | Scripts that run by themselves around the AI's actions (below) | Claude Code: plugin `harness-hooks`; Codex: `hooks.json`; opencode and Pi: a small adapter |
 
-The phase loop it sets up:
-
-```
-implement → /quick-check → /test → /unused-imports → /code-review medium → commit → /phase-recap → stop
-```
+A project's own rules win over these, and so do a company's.
 
 ## Install
 
-In Claude Code:
+Needs `git`, `jq` and `bash`. Only the AIs found on the computer are set up.
 
-```
-/plugin marketplace add BenjaminGROISNE/phased-workflow
-/plugin install phased-workflow@phased-workflow
-```
-
-The repository is private, so the machine needs GitHub access to it (`gh auth login`, or a git credential).
-From a local clone instead:
-
-```
-/plugin marketplace add ~/IdeaProjects/phased-workflow
+```bash
+./install.sh --dry-run        # says what it would do
+./install.sh                  # does it
+./install.sh --only rules     # one part: rules, skills or hooks (or a list: rules,skills)
+./install.sh --uninstall
 ```
 
-Then, in each project where the rules should load every session without being invoked:
+- Any settings file it changes is copied first, as `<file>.bak-<date>`.
+- It never replaces a skill or a link that it did not make.
+- Codex asks you to trust the new hooks the next time it starts. Until then they don't run.
+- After a `git pull`, run `./install.sh` again: the rules of Codex, opencode and Pi are copies.
 
+## Skills
+
+In Claude Code they are named `/harness:<skill>`, so a project's own `/test` keeps its name.
+
+| Skill | What it does |
+|---|---|
+| `handoff` | Writes `.handoff/<branch>.md`, from which the next session, or another AI, goes on |
+| `phase-recap` | End of a phase: what changed, how it was checked, what to test; then the handoff note |
+| `quick-check` | Compile check of the changed files, through the IDE when it is connected |
+| `test` | One module's or one test's run; totals and failures only |
+| `unused-imports` | Removes the unused imports of changed Java files |
+| `init-rules` | Writes a project's build and test commands into its own rules file |
+
+## Hooks
+
+| Hook | What it does | Claude Code | Codex | opencode, Pi |
+|---|---|---|---|---|
+| `no-inplace-edit` | Refuses `sed -i` and shell writes into a repository's files, so every change shows as a diff | yes | yes | yes |
+| `read-range-hint` | Stops the first whole read of a file over 300 lines, and asks for a range | yes | shell reads | yes |
+| `handoff-load` | Gives the branch's handoff note to a new session | yes | yes | the rules say to read it |
+| `background-work` | Reminds the AI to keep working during a long command | yes | no | no |
+
+A project that already runs its own copy of a hook keeps it: in Claude Code the shared one then stays quiet.
+A hook that fails lets the action through. They guide an AI; they are not a security barrier.
+
+## At work
+
+- `--only` installs what the company allows.
+- Nothing is written into a repository: handoff notes are ignored through `.git/info/exclude`.
+- This repository is public. Nothing from work, and nothing personal, is ever committed to it.
+
+## Change it
+
+```bash
+bash tests/hooks.test.sh & bash tests/install.test.sh & wait
 ```
-/init-rules
-```
 
-A plugin cannot ship a `CLAUDE.md`; `/init-rules` writes the section into the project's own. The project's
-`CLAUDE.md` always outranks the plugin's skills.
-
-## Update
-
-```
-/plugin marketplace update phased-workflow
-```
-
-Bump `version` in `.claude-plugin/plugin.json` when a skill changes.
+`install.test.sh` works in a throwaway home folder.

@@ -5,7 +5,8 @@ description: Write the end-of-phase recap — what changed (behaviours, commit h
 
 # phase-recap
 
-Run after the phase is committed. The recap is the turn's last output; nothing is done after it.
+Run after the phase is committed. The recap is the turn's last output; nothing is done after it. For a plan's last phase,
+run the whole build first: earlier phases were committed on their own tests only.
 
 ## 1. Collect the commits
 
@@ -48,11 +49,14 @@ Rules:
 - Behaviours, not diffs: say what changed for the user, then where.
 - Report failures and skipped steps plainly, with the decisive output line.
 - The last phase of a plan restates both lists for the whole plan.
-- When a next phase follows, end with a line the user pastes before saying proceed. Every call re-reads the
-  whole conversation, so the next phase starts cheaper on a compacted one:
 
-  ```
-  Before the next phase: /compact Keep: plan <plan file>, phase <N> done (<commit hashes>), decisions and owed checks above; next is phase <N+1> — <title>.
-  ```
+## 3. Hand over
 
-  The last phase of a plan has no such line.
+Update the branch's note with the `handoff` skill before writing the recap. When a next phase follows, end the recap with:
+
+```
+Next: phase <N+1>, <title>. Type /clear, then "proceed": the handoff note carries this over.
+```
+
+Every call re-reads the whole conversation, so the next phase is cheaper in an empty one. The last phase of a plan has no
+such line: remove the note with `/handoff done` once its branch is merged.

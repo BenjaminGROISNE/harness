@@ -34,6 +34,8 @@ out="$(mktemp -d)/test.txt"
 grep -E 'Tests run:|FAIL|ERROR|BUILD (SUCCESS|FAILURE)|passed|failed|panicked|^---|error(\[|:)' "$out" | head -60
 ```
 
+A run over a minute goes in the background where the AI can do that, and work goes on in files it doesn't compile.
+
 Widen the read (`grep -n -A15 '<failing test>' "$out"`) only for a failure the summary does not explain.
 Never count old report directories (`target/surefire-reports`, `build/test-results`): only this run's console
 output counts.
