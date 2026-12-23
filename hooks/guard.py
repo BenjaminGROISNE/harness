@@ -4,12 +4,14 @@ Three things are refused: printing a file that holds secrets, a force push, and 
 is read, never run. What its text does not say goes through: a path in a variable, what a script or a program does
 inside, a search through a whole folder that happens to hold a secret file.
 """
+import fnmatch
 import glob
 import json
 import os
 import re
 import sys
 import tempfile
+import time
 
 HOME = os.path.expanduser("~")
 SECRET_NAME = re.compile(
@@ -24,13 +26,16 @@ DELETERS = {"rm", "rmdir", "unlink", "shred"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 # Words that come before the real command, each with its options that take a value.
 WRAPPERS = {
-    "sudo": "-u -g -h -p -C -D -R -T -U", "env": "-u -C", "nice": "-n", "ionice": "-c -n -p", "timeout": "-s -k",
+    "sudo": "-u -g -h -p -C -D -R -T -U --user --group --host --prompt --chdir", "env": "-u -C --unset --chdir",
+    "nice": "-n --adjustment", "ionice": "-c -n -p", "timeout": "-s -k --signal --kill-after",
     "xargs": "-I -n -P -d -a -L -s -E", "stdbuf": "-i -o -e", "time": "-f -o", "exec": "-a",
     **dict.fromkeys("rtk proxy command builtin nohup setsid then do else elif if while until ! {".split(), ""),
 }
 SSH_VALUES = "-b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w".split()
 GIT_VALUES = "-C -c --git-dir --work-tree --namespace --config-env --exec-path".split()
 USER_CAN = "If it is really needed, ask the user to run it."
+SEARCHED = (".env", ".env.local", "id_rsa", "id_ed25519", "x.key")
+MOST = 5000   # names a pattern may stand for
 
 
 class Refused(Exception):
@@ -48,7 +53,7 @@ class Reader:
     """Cuts a shell text into its simple commands the way bash does. A quote left open runs to the end."""
 
     def __init__(self, text):
-        self.text, self.at = text.replace("\\\n", ""), 0
+        self.text, self.at, self.sum_end = text, 0, 0
 
     def ahead(self, what):
         return self.text.startswith(what, self.at)
@@ -78,6 +83,9 @@ class Reader:
             if self.ahead("$(") or self.ahead("`"):
                 value += self.substitution(command)
                 continue
+            if self.ahead("\\\n"):
+                self.at += 2
+                continue
             if self.ahead("\\") and self.text[self.at + 1:self.at + 2] in ('"', "\\", "$", "`"):
                 self.at += 1
             value += self.text[self.at:self.at + 1]
@@ -90,6 +98,8 @@ class Reader:
         while self.at < len(self.text) and self.text[self.at] not in " \t\r\n;&|()<>":
             if self.ahead("$(") or self.ahead("`"):
                 value += self.substitution(command)
+            elif self.ahead("\\\n"):
+                self.at += 2
             elif self.ahead("$'"):
                 self.at += 2
                 inside = re.match(r"(?:\\.|[^'\\])*", self.text[self.at:], flags=re.S).group()
@@ -115,20 +125,22 @@ class Reader:
             self.at += 1
             command.inner += self.commands(nested=True)
             return
-        self.at += len(re.match(r"[ \t]*", self.text[self.at:]).group())
+        if operator == "<<" and self.at < self.sum_end:   # a shift inside ((…))
+            return
+        self.at += len(re.match(r"(?:[ \t]|\\\n)*", self.text[self.at:]).group())
         value, quoted = self.word(command)
         if operator in ("<<", "<<-"):
-            heredocs.append((command, value, quoted))
+            heredocs.append((command, value, quoted, operator == "<<-"))
         elif operator == "<<<":
             command.fed.append(value)
         elif operator in ("<", "<>"):
             command.reads.append(value)
 
-    def heredoc(self, command, mark, quoted):
+    def heredoc(self, command, mark, quoted, tabs):
         lines = []
         while self.at < len(self.text):
             line = self.until("\n")
-            if line.strip("\t\r ") == mark:
+            if (line.lstrip("\t") if tabs else line).rstrip("\r") == mark:
                 break
             lines.append(line)
         body = "\n".join(lines)
@@ -138,16 +150,20 @@ class Reader:
 
     def commands(self, nested=False):
         """Every simple command up to the end, or up to the ) that closes a substitution."""
-        done, current, heredocs, depth = [], Command(), [], 0
+        done, current, heredocs, depth, cases = [], Command(), [], 0, []
         while self.at < len(self.text):
             char = self.text[self.at]
             if char in " \t\r":
                 self.at += 1
+            elif self.ahead("\\\n"):
+                self.at += 2
             elif char == "#":   # a word starts here, so it is a comment
                 self.at += len(re.match(r"[^\n]*", self.text[self.at:]).group())
             elif self.ahead("&>"):
                 self.at += 1
             elif char in "\n;&|()":
+                if self.ahead("(("):
+                    self.sum_end = max(self.sum_end, self.text.find("))", self.at))
                 self.at += 1
                 done.append(current)
                 current = Command()
@@ -155,22 +171,49 @@ class Reader:
                     for heredoc in heredocs:
                         self.heredoc(*heredoc)
                     heredocs = []
+                if char == ")" and cases and depth == cases[-1]:
+                    continue   # the end of a case's pattern
                 depth += (char == "(") - (char == ")")
                 if nested and depth < 0:
                     break
             elif char in "<>":
                 self.redirect(current, heredocs)
             else:
-                current.words.append(self.word(current)[0])
+                word, _ = self.word(current)
+                if re.fullmatch(r"\d+|\{\w+\}", word) and self.text[self.at:self.at + 1] in ("<", ">"):
+                    continue   # the number of a redirect: 2>
+                if all(before in WRAPPERS for before in current.words):
+                    if word == "case":
+                        cases.append(depth)
+                    elif word == "esac" and cases:
+                        cases.pop()
+                current.words.append(word)
         return [*done, current]
 
 
 def braces(word):
     """{a,b} written out."""
-    found = re.search(r"\{([^{}]*,[^{}]*)\}", word)
-    if not found:
-        return [word]
-    return [each for part in found[1].split(",")[:50] for each in braces(word[:found.start()] + part + word[found.end():])]
+    done, left = [], [word]
+    while left:
+        if len(done) + len(left) > MOST:
+            raise Refused(f"{word[:80]} stands for too many names to check. Name fewer.")
+        path = left.pop()
+        found = re.search(r"\{([^{}]*,[^{}]*)\}", path)
+        if found:
+            left += [path[:found.start()] + part + path[found.end():] for part in found[1].split(",")]
+        else:
+            done.append(path)
+    return done
+
+
+def matches(pattern):
+    """The files a pattern stands for."""
+    names, stop = set(), time.monotonic() + 3
+    for name in glob.iglob(pattern):
+        names.add(name)
+        if len(names) > MOST or time.monotonic() > stop:
+            raise Refused(f"{pattern} stands for too many files to check. Name fewer.")
+    return names
 
 
 def absolute(path, folder):
@@ -188,7 +231,7 @@ def check_secret(word, folder):
         full = absolute(path, folder)
         names = {path, full or path}
         if full and re.search(r"[*?\[]", path):
-            names |= set(glob.glob(full)[:200])
+            names |= matches(full)
         names |= {os.path.realpath(name) for name in names if name.startswith("/")}
         if any(SECRET_NAME.fullmatch(os.path.basename(name)) or SECRET_PATH.search(name) for name in names):
             raise Refused(f"{word} holds secrets, and an AI does not read them. {USER_CAN}")
@@ -218,7 +261,10 @@ def check_delete(word, folder, root):
 
 def after_options(words, with_value):
     while words and words[0].startswith("-") and words[0] != "-":
-        words = words[2 if words[0] in with_value else 1:]
+        option = words[0]
+        # -nu root: the last letter of a cluster can take a value too.
+        cluster = re.fullmatch(r"-[a-zA-Z]{2,}", option) and not any("-" + letter in with_value for letter in option[1:-1])
+        words = words[2 if option in with_value or (cluster and "-" + option[-1] in with_value) else 1:]
     return words
 
 
@@ -276,7 +322,7 @@ def check_words(words, folder, root, remote):
             check_delete(word + "/x", folder, root)  # what it holds, not the folder itself
     elif name == "eval":
         check_text(" ".join(words[1:]), folder, root, remote)
-    elif name in SHELLS and any(re.fullmatch(r"-[a-z]*c", word) for word in words):
+    elif name in SHELLS and any(re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", word) for word in words):
         for word in plain:
             check_text(word, folder, root, remote)
     elif name == "ssh":
@@ -320,11 +366,17 @@ def main():
         if call.get("tool_name") == "Bash":
             check_text(asked.get("command") or "", folder, root)
         else:
-            for word in (asked.get("file_path"), asked.get("path"), asked.get("glob")):
+            for word in (asked.get("file_path"), asked.get("path")):
                 if word:
                     check_secret(word, folder)
+            for pattern in braces(asked.get("glob") or ""):
+                name = os.path.basename(pattern)
+                if name.strip("*") and any(fnmatch.fnmatch(secret, name) for secret in SEARCHED):
+                    raise Refused(f"{pattern} finds files that hold secrets, and an AI does not read them. {USER_CAN}")
     except Refused as why:
         print(why)
+    except Exception as problem:   # a command that cannot be read is not waved through
+        print(f"the guard could not read this command ({type(problem).__name__}). Write it more simply. {USER_CAN}")
 
 
 main()

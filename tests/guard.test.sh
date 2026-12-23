@@ -72,9 +72,30 @@ run deny 'sudo -u root cat .env'
 run deny 'env -u X FOO=1 cat .env'
 run deny 'rtk read .env'
 run deny 'eval cat .env'
+run deny $'# a note \\\ncat .env'
+run deny $'cat <<\'EOF\'\nx \\\nEOF\ncat .env'
+run deny $'cat \\\n  .env'
+run deny $'cat .e\\\nnv'
+run deny $'cat <<EOF\n EOF\nx\nEOF\ncat .env'
+run deny $'cat <<-EOF\n\tx\n\tEOF\ncat .env'
+run deny $'((x = 1 << 2))\ncat .env'
+run deny $'echo $((1 << 2))\ncat .env'
+run deny 'X=$(case a in a) echo b;; esac; cat .env)'
+run deny 'case a in a) cat .env;; esac'
+run pass 'X=$(case a in (a) echo b;; b) ls;; esac) && ls'
+run deny "cat {$(seq -s, 60),.env}"
+run deny "cat {$(seq -s, 99)}{$(seq -s, 99)}"
+run deny 'bash -cx "cat .env"'
+run deny '2>/dev/null cat .env'
+run deny 'sudo -nu root cat .env'
+run deny 'sudo --user root cat .env'
+run deny "$(printf '$(%.0s' {1..3000}) cat .env"
 run deny 'docker exec app sh -c "cat /app/.env"'
 is deny "$(ask "$real" Grep '{"pattern": "x", "glob": ".env"}')" "Grep with the glob .env"
-is pass "$(ask "$real" Grep '{"pattern": ".env", "glob": "*.md"}')" "Grep for the text .env"
+is deny "$(ask "$real" Grep '{"pattern": "x", "glob": "**/.env*"}')" "Grep with the glob **/.env*"
+is deny "$(ask "$real" Grep '{"pattern": "x", "glob": "*.{md,key}"}')" "Grep with the glob *.{md,key}"
+is pass "$(ask "$real" Grep '{"pattern": ".env", "glob": "*.{md,json}"}')" "Grep for the text .env"
+is pass "$(ask "$real" Grep '{"pattern": "x", "glob": "**/*"}')" "Grep with the glob **/*"
 mkdir -p "$real/.claude"; echo '{"hooks":"$D/hooks/guard.sh"}' >"$real/.claude/settings.json"
 is deny "$(CLAUDE_PROJECT_DIR=$real ask "$real" Read '{"file_path": ".env"}')" "a project cannot switch the guard off"
 read_ deny .env
