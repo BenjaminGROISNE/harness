@@ -35,6 +35,7 @@ Phase <N> is done. <one sentence: what the user can now do or what changed, and 
 
 - **<Behaviour>:** <what it does now, with `path:line` where useful>.
 - **Verified:** <exact build and test commands and their result; a skipped check is said, with why>.
+- **CI:** <the `CI` line of the handoff note, with the run's link; a red run is said even when an older commit caused it>.
 - **Left open:** <review findings not fixed, follow-ups>.
 - **Not mine:** <dirty files left alone>.
 
@@ -52,7 +53,7 @@ Rules:
 
 ## 3. Hand over
 
-Update the branch's note with the `handoff` skill before writing the recap. When a next phase follows, end the recap with:
+Update the branch's note with the `handoff` skill before writing the recap: it also finds the CI result. When a next phase follows, end the recap with:
 
 ```
 Next: phase <N+1>, <title>. Type /clear, then "proceed": the handoff note carries this over.
