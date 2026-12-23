@@ -43,6 +43,7 @@ In Claude Code they are named `/harness:<skill>`, so a project's own `/test` kee
 
 | Hook | What it does | Claude Code | Codex | opencode, Pi |
 |---|---|---|---|---|
+| `guard` | Refuses printing a secret file (`.env`, private keys, saved logins), a force push, and deleting outside the project (`/tmp` and `~/.cache` excepted) | yes | shell only | yes |
 | `no-inplace-edit` | Refuses `sed -i` and shell writes into a repository's files, so every change shows as a diff | yes | yes | yes |
 | `read-range-hint` | Stops the first whole read of a file over 300 lines, and asks for a range | yes | shell reads | yes |
 | `handoff-load` | Gives the branch's handoff note to a new session | yes | yes | the rules say to read it |
@@ -60,7 +61,7 @@ A hook that fails lets the action through. They guide an AI; they are not a secu
 ## Change it
 
 ```bash
-bash tests/hooks.test.sh & bash tests/install.test.sh & wait
+bash tests/guard.test.sh & bash tests/hooks.test.sh & bash tests/install.test.sh & wait
 ```
 
 `install.test.sh` works in a throwaway home folder.

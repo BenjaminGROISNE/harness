@@ -94,7 +94,7 @@ codex_hooks() {
         def run($script): {type: "command", command: ("bash " + ($dir + "/" + $script | @sh)), timeout: 10};
         .hooks = ((.hooks // {}) | with_entries(.value |= map(select(ours | not)) | select(.value != [])))
         | if $add then
-            .hooks.PreToolUse += [{matcher: "Bash", hooks: [run("no-inplace-edit.sh"), run("read-range-hint.sh")]}]
+            .hooks.PreToolUse += [{matcher: "Bash", hooks: [run("guard.sh"), run("no-inplace-edit.sh"), run("read-range-hint.sh")]}]
             | .hooks.SessionStart += [{matcher: "startup|clear", hooks: [run("handoff-load.sh")]}]
           else . end
         | if . == {hooks: {}} then empty else . end' | put "$file"

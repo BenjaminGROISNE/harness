@@ -22,12 +22,13 @@ export function check(tool, input, session, cwd = process.cwd()) {
   const base = { session_id: session, cwd }
   if (typeof input?.command === "string") {
     const call = { ...base, tool_name: "Bash", tool_input: { command: input.command } }
-    return refusal("no-inplace-edit.sh", call) ?? refusal("read-range-hint.sh", call)
+    return refusal("guard.sh", call) ?? refusal("no-inplace-edit.sh", call) ?? refusal("read-range-hint.sh", call)
   }
   const path = input?.filePath ?? input?.path
-  if (tool === "read" && typeof path === "string") {
+  if ((tool === "read" || tool === "grep") && typeof path === "string") {
     const { offset, limit } = input
-    return refusal("read-range-hint.sh", { ...base, tool_name: "Read", tool_input: { file_path: path, offset, limit } })
+    const call = { ...base, tool_name: "Read", tool_input: { file_path: path, offset, limit } }
+    return refusal("guard.sh", call) ?? (tool === "read" ? refusal("read-range-hint.sh", call) : undefined)
   }
   return undefined
 }
