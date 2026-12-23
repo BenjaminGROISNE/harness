@@ -25,10 +25,13 @@ export function check(tool, input, session, cwd = process.cwd()) {
     return refusal("guard.sh", call) ?? refusal("no-inplace-edit.sh", call) ?? refusal("read-range-hint.sh", call)
   }
   const path = input?.filePath ?? input?.path
-  if ((tool === "read" || tool === "grep") && typeof path === "string") {
+  if (tool === "grep") {
+    return refusal("guard.sh", { ...base, tool_name: "Grep", tool_input: { path, glob: input?.glob ?? input?.include } })
+  }
+  if (tool === "read" && typeof path === "string") {
     const { offset, limit } = input
     const call = { ...base, tool_name: "Read", tool_input: { file_path: path, offset, limit } }
-    return refusal("guard.sh", call) ?? (tool === "read" ? refusal("read-range-hint.sh", call) : undefined)
+    return refusal("guard.sh", call) ?? refusal("read-range-hint.sh", call)
   }
   return undefined
 }

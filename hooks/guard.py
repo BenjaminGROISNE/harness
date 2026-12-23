@@ -1,12 +1,13 @@
 """Decides for guard.sh whether a tool call must be refused: prints the reason, or nothing.
 
 Three things are refused: printing a file that holds secrets, a force push, and deleting outside the project. The command
-is read, never run. What can't be known from its text (a path in a variable, a script's content) goes through.
+is read, never run. What its text does not say goes through: a path in a variable, what a script or a program does
+inside, a search through a whole folder that happens to hold a secret file.
 """
+import glob
 import json
 import os
 import re
-import shlex
 import sys
 import tempfile
 
@@ -15,12 +16,20 @@ SECRET_NAME = re.compile(
     r"\.env(\.(?!(example|sample|template|dist|defaults)$).+)?|.+\.(key|p12|pfx|jks|keystore)|id_(rsa|dsa|ecdsa|ed25519)(_sk)?"
     r"|\.netrc|\.pgpass|\.git-credentials|\.credentials\.json|secrets?\.(json|ya?ml|toml|properties)")
 SECRET_PATH = re.compile(r"/(\.codex|\.pi/agent)/auth\.json$|/\.aws/credentials$|/\.config/gh/hosts\.yml$")
-PRINTERS = {"cat", "bat", "tac", "nl", "head", "tail", "less", "more", "cut", "sort", "uniq", "base64", "xxd", "od",
-            "hexdump", "strings", "diff", "cmp"}
+# `read` is rtk's own cat; the shell's `read` takes no file name.
+PRINTERS = set("cat bat tac nl head tail less more cut sort uniq base64 xxd od hexdump strings diff cmp read".split())
 # Their first plain argument is a pattern or a program: `jq .env package.json` reads no secret.
-PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg", "ugrep", "sed", "awk", "gawk", "jq", "yq"}
-PREFIXES = {"sudo", "rtk", "proxy", "command", "exec", "time", "nohup", "env", "then", "do", "else", "if", "while", "!", "{"}
-SSH_WITH_VALUE = set("-b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w".split())
+PATTERN_FIRST = set("grep egrep fgrep rg ugrep sed awk gawk jq yq".split())
+DELETERS = {"rm", "rmdir", "unlink", "shred"}
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+# Words that come before the real command, each with its options that take a value.
+WRAPPERS = {
+    "sudo": "-u -g -h -p -C -D -R -T -U", "env": "-u -C", "nice": "-n", "ionice": "-c -n -p", "timeout": "-s -k",
+    "xargs": "-I -n -P -d -a -L -s -E", "stdbuf": "-i -o -e", "time": "-f -o", "exec": "-a",
+    **dict.fromkeys("rtk proxy command builtin nohup setsid then do else elif if while until ! {".split(), ""),
+}
+SSH_VALUES = "-b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w".split()
+GIT_VALUES = "-C -c --git-dir --work-tree --namespace --config-env --exec-path".split()
 USER_CAN = "If it is really needed, ask the user to run it."
 
 
@@ -28,10 +37,146 @@ class Refused(Exception):
     pass
 
 
+class Command:
+    """One simple command: its words, the files it reads with <, the text it is fed, and the commands inside it."""
+
+    def __init__(self):
+        self.words, self.reads, self.fed, self.inner = [], [], [], []
+
+
+class Reader:
+    """Cuts a shell text into its simple commands the way bash does. A quote left open runs to the end."""
+
+    def __init__(self, text):
+        self.text, self.at = text.replace("\\\n", ""), 0
+
+    def ahead(self, what):
+        return self.text.startswith(what, self.at)
+
+    def until(self, mark):
+        """The raw text up to a mark, and past it."""
+        end = self.text.find(mark, self.at)
+        start, self.at = self.at, len(self.text) if end < 0 else end + len(mark)
+        return self.text[start:end if end >= 0 else None]
+
+    def substitution(self, command):
+        """At $( or a backtick: the commands inside are kept. Its value is unknown, so it stands as a variable."""
+        if self.ahead("`"):
+            self.at += 1
+            inside = re.match(r"(?:\\.|[^`\\])*", self.text[self.at:], flags=re.S).group()
+            self.at += len(inside) + 1
+            command.inner += Reader(re.sub(r"\\([`\\$])", r"\1", inside)).commands()
+        else:
+            self.at += 2
+            command.inner += self.commands(nested=True)
+        return "$_"
+
+    def double(self, command, end='"'):
+        """The inside of double quotes, up to the closing one; a heredoc's body has no closing one."""
+        value = ""
+        while self.at < len(self.text) and not (end and self.ahead(end)):
+            if self.ahead("$(") or self.ahead("`"):
+                value += self.substitution(command)
+                continue
+            if self.ahead("\\") and self.text[self.at + 1:self.at + 2] in ('"', "\\", "$", "`"):
+                self.at += 1
+            value += self.text[self.at:self.at + 1]
+            self.at += 1
+        self.at += 1
+        return value
+
+    def word(self, command):
+        value, quoted = "", False
+        while self.at < len(self.text) and self.text[self.at] not in " \t\r\n;&|()<>":
+            if self.ahead("$(") or self.ahead("`"):
+                value += self.substitution(command)
+            elif self.ahead("$'"):
+                self.at += 2
+                inside = re.match(r"(?:\\.|[^'\\])*", self.text[self.at:], flags=re.S).group()
+                self.at += len(inside) + 1
+                value, quoted = value + re.sub(r"\\(['\"\\])", r"\1", inside), True
+            elif self.ahead("'"):
+                self.at += 1
+                value, quoted = value + self.until("'"), True
+            elif self.ahead('"') or self.ahead('$"'):
+                self.at += 1 + self.ahead("$")
+                value, quoted = value + self.double(command), True
+            else:
+                if self.ahead("\\"):
+                    self.at, quoted = self.at + 1, True
+                value += self.text[self.at:self.at + 1]
+                self.at += 1
+        return value, quoted
+
+    def redirect(self, command, heredocs):
+        operator = re.match(r"<<<|<<-?|<>|<&|>>|>&|>\||[<>]", self.text[self.at:]).group()
+        self.at += len(operator)
+        if self.ahead("(") and operator in "<>":   # <(command)
+            self.at += 1
+            command.inner += self.commands(nested=True)
+            return
+        self.at += len(re.match(r"[ \t]*", self.text[self.at:]).group())
+        value, quoted = self.word(command)
+        if operator in ("<<", "<<-"):
+            heredocs.append((command, value, quoted))
+        elif operator == "<<<":
+            command.fed.append(value)
+        elif operator in ("<", "<>"):
+            command.reads.append(value)
+
+    def heredoc(self, command, mark, quoted):
+        lines = []
+        while self.at < len(self.text):
+            line = self.until("\n")
+            if line.strip("\t\r ") == mark:
+                break
+            lines.append(line)
+        body = "\n".join(lines)
+        command.fed.append(body)
+        if not quoted:
+            Reader(body).double(command, end="")
+
+    def commands(self, nested=False):
+        """Every simple command up to the end, or up to the ) that closes a substitution."""
+        done, current, heredocs, depth = [], Command(), [], 0
+        while self.at < len(self.text):
+            char = self.text[self.at]
+            if char in " \t\r":
+                self.at += 1
+            elif char == "#":   # a word starts here, so it is a comment
+                self.at += len(re.match(r"[^\n]*", self.text[self.at:]).group())
+            elif self.ahead("&>"):
+                self.at += 1
+            elif char in "\n;&|()":
+                self.at += 1
+                done.append(current)
+                current = Command()
+                if char == "\n":
+                    for heredoc in heredocs:
+                        self.heredoc(*heredoc)
+                    heredocs = []
+                depth += (char == "(") - (char == ")")
+                if nested and depth < 0:
+                    break
+            elif char in "<>":
+                self.redirect(current, heredocs)
+            else:
+                current.words.append(self.word(current)[0])
+        return [*done, current]
+
+
+def braces(word):
+    """{a,b} written out."""
+    found = re.search(r"\{([^{}]*,[^{}]*)\}", word)
+    if not found:
+        return [word]
+    return [each for part in found[1].split(",")[:50] for each in braces(word[:found.start()] + part + word[found.end():])]
+
+
 def absolute(path, folder):
     """The file a word names, or None when the text does not say."""
     path = re.sub(r"^(~|\$HOME|\$\{HOME\})(?=/|$)", lambda _: HOME, path)
-    if "$" in path or "`" in path or (folder is None and not path.startswith("/")):
+    if "$" in path or (folder is None and not path.startswith("/")):
         return None
     path = os.path.normpath(os.path.join(folder or "/", path))
     # A link is deleted, not followed; the folders above it are.
@@ -39,10 +184,14 @@ def absolute(path, folder):
 
 
 def check_secret(word, folder):
-    names = {word, absolute(word, folder) or word}
-    names |= {os.path.realpath(name) for name in names if name.startswith("/")}
-    if any(SECRET_NAME.fullmatch(os.path.basename(name)) or SECRET_PATH.search(name) for name in names):
-        raise Refused(f"{word} holds secrets, and an AI does not read them. {USER_CAN}")
+    for path in braces(word):
+        full = absolute(path, folder)
+        names = {path, full or path}
+        if full and re.search(r"[*?\[]", path):
+            names |= set(glob.glob(full)[:200])
+        names |= {os.path.realpath(name) for name in names if name.startswith("/")}
+        if any(SECRET_NAME.fullmatch(os.path.basename(name)) or SECRET_PATH.search(name) for name in names):
+            raise Refused(f"{word} holds secrets, and an AI does not read them. {USER_CAN}")
 
 
 def project_root(folder):
@@ -55,94 +204,111 @@ def project_root(folder):
 
 
 def check_delete(word, folder, root):
-    # A pattern is judged by the folder it searches.
-    plain = re.split(r"[*?\[{]", word)[0]
-    target = absolute(plain if plain == word else os.path.join(os.path.dirname(plain) or ".", "x"), folder)
-    if target is None:
-        return
     allowed = [root, "/tmp", "/var/tmp", tempfile.gettempdir(), os.path.join(HOME, ".cache")]
     allowed = [os.path.realpath(place) for place in allowed]
-    if not any(target.startswith(place + "/") for place in allowed if place not in ("/", HOME)):
-        raise Refused(f"it deletes {word}, which is not inside the project ({root}). {USER_CAN}")
+    for path in braces(word):
+        # A pattern is judged by the folder it searches.
+        plain = re.split(r"[*?\[]", path)[0]
+        climbs = ".." in path[len(plain):].split("/")
+        target = absolute(path if plain == path else os.path.join(os.path.dirname(plain), "x"), folder)
+        inside = target and any(target.startswith(place + "/") for place in allowed if place not in ("/", HOME))
+        if climbs or (target and not inside):
+            raise Refused(f"it deletes {word}, which is not inside the project ({root}). {USER_CAN}")
 
 
-def split(command):
-    """The simple commands of a shell text, each as (words, files read with <)."""
-    # Heredoc bodies are data. `<<<` is no heredoc.
-    command = re.sub(r"(?<!<)<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?(^\s*\2\s*$|\Z)", r"\3\n", command, flags=re.S | re.M)
-    lexer = shlex.shlex(command.replace("\\\n", " "), posix=True, punctuation_chars=";&|()<>\n")
-    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
-    words, reads, redirect = [], [], None
-    for token in lexer:
-        if redirect is not None:
-            if redirect == "<":
-                reads.append(token)
-            redirect = None
-        elif token and not token.strip(";&|()<>\n"):
-            if set(token) <= set("<>&") and set(token) & set("<>"):
-                redirect = token
-            else:
-                yield words, reads
-                words, reads = [], []
-        else:
-            words.append(token)
-    yield words, reads
+def after_options(words, with_value):
+    while words and words[0].startswith("-") and words[0] != "-":
+        words = words[2 if words[0] in with_value else 1:]
+    return words
 
 
-def check_push(words):
-    rest = iter(words[1:])
-    for word in rest:
-        if word in ("-C", "-c"):
-            next(rest, None)
-        elif not word.startswith("-"):
-            break
-    else:
-        return
-    if word == "push" and any(re.fullmatch(r"--force.*|--mirror|-[a-zA-Z]*f[a-zA-Z]*|\+.+", w) for w in rest):
-        raise Refused(f"a force push can erase commits on the server. {USER_CAN}")
-
-
-def check_command(command, folder, root, remote=False):
-    for words, reads in split(command):
-        for word in reads:
-            check_secret(word, folder)
-        for word in words:
-            for inner in re.findall(r"\$\((.*)\)", word, flags=re.S):
-                check_command(inner, folder, root, remote)
-        while words and (words[0] in PREFIXES or words[0].startswith("-") or re.match(r"\w+=", words[0])):
+def unwrapped(words):
+    """The words from the real command on."""
+    while words:
+        name = os.path.basename(words[0])
+        if re.match(r"\w+\+?=", words[0]):
             words = words[1:]
+        elif name in WRAPPERS:
+            words = after_options(words[1:], WRAPPERS[name].split())
+            if name == "timeout":
+                words = words[1:]
+        else:
+            break
+    return words
+
+
+def files_read(name, words):
+    """The arguments of a printing command that can be files."""
+    if name not in PATTERN_FIRST:
+        return [word for word in words if not word.startswith("-")]
+    files, given = [], False
+    words = iter(words)
+    for word in words:
+        if name != "jq" and re.fullmatch(r"-[a-zA-Z]*e|--regexp|--expression", word):
+            given = True
+            next(words, None)
+        elif re.match(r"--(regexp|expression)=", word):
+            given = True
+        elif re.fullmatch(r"-[a-zA-Z]*f|--(from-)?file", word):
+            given = True   # the next word is a file
+        elif not word.startswith("-"):
+            files.append(word)
+    return files if given else files[1:]
+
+
+def check_words(words, folder, root, remote):
+    name = os.path.basename(words[0])
+    plain = [word for word in words[1:] if not word.startswith("-")]
+    if name in PRINTERS or name in PATTERN_FIRST:
+        for word in files_read(name, words[1:]):
+            check_secret(word, folder)
+    elif name == "git":
+        rest = after_options(words[1:], GIT_VALUES)
+        if rest[:1] == ["push"] and any(re.fullmatch(r"--force.*|--mirror|-[a-zA-Z]*f[a-zA-Z]*|\+.+", w) for w in rest):
+            raise Refused(f"a force push can erase commits on the server. {USER_CAN}")
+    elif name in DELETERS and not remote:
+        for word in plain:
+            check_delete(word, folder, root)
+    elif name == "find" and not remote and ("-delete" in words or DELETERS & {os.path.basename(w) for w in words}):
+        for word in after_options(words[1:], []) if words[1:2] and words[1] in ("-H", "-L", "-P") else words[1:]:
+            if word.startswith("-") or word in ("(", "!"):
+                break
+            check_delete(word + "/x", folder, root)  # what it holds, not the folder itself
+    elif name == "eval":
+        check_text(" ".join(words[1:]), folder, root, remote)
+    elif name in SHELLS and any(re.fullmatch(r"-[a-z]*c", word) for word in words):
+        for word in plain:
+            check_text(word, folder, root, remote)
+    elif name == "ssh":
+        check_text(" ".join(after_options(words[1:], SSH_VALUES)[1:]), None, root, remote=True)
+    elif name in ("docker", "podman") and "exec" in words:
+        for at, word in enumerate(words):
+            if word in PRINTERS or word in PATTERN_FIRST or word in SHELLS:
+                check_words(words[at:], None, root, remote=True)
+                break
+
+
+def check(commands, folder, root, remote):
+    for command in commands:
+        check(command.inner, folder, root, remote)
+        for word in command.reads:
+            check_secret(word, folder)
+        words = unwrapped(command.words)
         if not words:
             continue
-        name, plain = os.path.basename(words[0]), [w for w in words[1:] if not w.startswith("-")]
-        if name == "cd":
+        name = os.path.basename(words[0])
+        if name in ("cd", "pushd"):
+            plain = after_options(words[1:], [])
             folder = absolute(plain[0], folder) if plain else HOME
-        elif name in PRINTERS or name in PATTERN_FIRST:
-            for word in plain[name in PATTERN_FIRST:]:
-                check_secret(word, folder)
-        elif name == "git":
-            check_push(words)
-        elif name in ("rm", "rmdir", "unlink", "shred") and not remote:
-            for word in plain:
-                check_delete(word, folder, root)
-        elif name == "find" and not remote and ("-delete" in words or "rm" in words):
-            for word in words[1:]:
-                if word.startswith("-") or word in ("(", "!"):
-                    break
-                check_delete(word + "/x", folder, root)  # what it holds, not the folder itself
-        elif name in ("bash", "sh", "zsh", "eval"):
-            for word in plain:
-                if " " in word:
-                    check_command(word, folder, root, remote)
-        elif name == "ssh":
-            rest = words[1:]
-            while rest and rest[0].startswith("-"):
-                rest = rest[2 if rest[0] in SSH_WITH_VALUE else 1:]
-            check_command(" ".join(rest[1:]), None, root, remote=True)
-        elif name in ("docker", "podman") and "exec" in words:
-            for at, word in enumerate(words):
-                if word in PRINTERS or word in PATTERN_FIRST:
-                    check_command(shlex.join(words[at:]), None, root, remote=True)
-                    break
+            continue
+        check_words(words, folder, root, remote)
+        if name in SHELLS or name == "ssh":
+            for text in command.fed:
+                check_text(text, None if name == "ssh" else folder, root, remote or name == "ssh")
+
+
+def check_text(text, folder, root, remote=False):
+    check(Reader(text).commands(), folder, root, remote)
 
 
 def main():
@@ -152,13 +318,13 @@ def main():
     root = project_root(os.environ.get("CLAUDE_PROJECT_DIR") or folder)
     try:
         if call.get("tool_name") == "Bash":
-            check_command(asked.get("command") or "", folder, root)
-        elif asked.get("file_path") or asked.get("path"):
-            check_secret(asked.get("file_path") or asked["path"], folder)
+            check_text(asked.get("command") or "", folder, root)
+        else:
+            for word in (asked.get("file_path"), asked.get("path"), asked.get("glob")):
+                if word:
+                    check_secret(word, folder)
     except Refused as why:
         print(why)
-    except ValueError:
-        pass  # an unfinished quote: the shell will say so itself
 
 
 main()

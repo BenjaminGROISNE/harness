@@ -49,7 +49,8 @@ In Claude Code they are named `/harness:<skill>`, so a project's own `/test` kee
 | `handoff-load` | Gives the branch's handoff note to a new session | yes | yes | the rules say to read it |
 | `background-work` | Reminds the AI to keep working during a long command | yes | no | no |
 
-A project that already runs its own copy of a hook keeps it: in Claude Code the shared one then stays quiet.
+A project that already runs its own copy of a hook keeps it: in Claude Code the shared one then stays quiet. `guard` is
+the exception, and always runs.
 A hook that fails lets the action through. They guide an AI; they are not a security barrier.
 
 ## At work

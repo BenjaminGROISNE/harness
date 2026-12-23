@@ -9,7 +9,7 @@ fail=0
 
 # Outside the temporary folder, where everything may be deleted; the paths need not exist.
 repo=$HOME/no-such-folder/repo
-real=$work/real; mkdir -p "$real/.git" "$real/sub"; ln -s "$HOME" "$real/home"; ln -s .env "$real/settings.txt"
+real=$work/real; mkdir -p "$real/.git" "$real/sub"; ln -s "$HOME" "$real/home"; ln -s .env "$real/settings.txt"; echo made-up >"$real/.env"
 
 ask() { # <folder> <tool> <input json>
     jq -n --arg d "$1" --arg t "$2" --argjson i "$3" '{cwd: $d, tool_name: $t, tool_input: $i}' | "$here/hooks/guard.sh" \
@@ -45,6 +45,38 @@ run pass 'ssh -i ~/.ssh/id_ed25519 me@192.0.2.1 uptime'
 run pass 'docker compose --env-file .env up -d'
 run pass $'git commit -F - <<\'EOF\'\nit no longer runs cat .env\ngit push --force\nEOF'
 run pass 'git commit -m "docs: never cat .env, nor rm -rf ~/x"'
+# Read the way bash reads it.
+run deny $'# don\'t worry\ncat .env'
+run deny $'echo $\'it\\\'s\'; cat .env'
+run deny 'echo a#b; cat .env'
+run pass 'ls # cat .env'
+run deny 'echo "<<EOF"; cat .env'
+run deny $'cat <<EOF\n$(cat .env)\nEOF'
+run deny $'cat <<EOF\nx\nEOF\ncat .env'
+run deny $'bash <<\'EOF\'\ncat .env\nEOF'
+run deny $'ssh me@192.0.2.1 <<\'EOF\'\ncat /srv/.env\nEOF'
+run pass $'git commit -m "$(cat <<\'EOF\'\nit\'s (done: never cat .env\nEOF\n)"'
+run deny $'git commit -m "$(cat <<\'EOF\'\nit\'s (done\nEOF\n)" && cat .env'
+run deny 'X=`cat .env`'
+run deny 'echo $(<.env)'
+run deny 'diff <(sort .env) x'
+run deny 'cat x 2>&1 | cat - .env'
+run deny 'grep -e PASS .env'
+run deny 'sed -n -e 1p .env'
+run pass 'grep -e .env README.md'
+run deny 'cat {.env,x}'
+run deny 'cat .en*' "$real"
+run deny 'cat ".env'
+run deny 'timeout -k 1 5 cat .env'
+run deny 'sudo -u root cat .env'
+run deny 'env -u X FOO=1 cat .env'
+run deny 'rtk read .env'
+run deny 'eval cat .env'
+run deny 'docker exec app sh -c "cat /app/.env"'
+is deny "$(ask "$real" Grep '{"pattern": "x", "glob": ".env"}')" "Grep with the glob .env"
+is pass "$(ask "$real" Grep '{"pattern": ".env", "glob": "*.md"}')" "Grep for the text .env"
+mkdir -p "$real/.claude"; echo '{"hooks":"$D/hooks/guard.sh"}' >"$real/.claude/settings.json"
+is deny "$(CLAUDE_PROJECT_DIR=$real ask "$real" Read '{"file_path": ".env"}')" "a project cannot switch the guard off"
 read_ deny .env
 read_ deny "$real/sub/server.key"
 read_ deny settings.txt
@@ -59,6 +91,7 @@ run deny 'git -C sub push --force-with-lease'
 run deny 'git push origin +main'
 run deny 'git push -uf origin x'
 run deny 'git status && git push --mirror'
+run deny 'git --git-dir x/.git --work-tree x push -f'
 run pass 'git push'
 run pass 'git push -u origin feat/x'
 run pass 'git push --follow-tags'
@@ -80,6 +113,13 @@ run deny 'sudo rmdir /srv/x'
 run deny 'find ~/Pictures -name "*.jpg" -delete'
 run deny 'find .. -exec rm {} \;'
 run deny 'ls; true || rm -r /etc/x'
+run deny 'rm -rf {target,../other}'
+run deny 'rm -rf */../../other'
+run deny 'find -L ~/Pictures -exec /bin/rm {} +'
+run deny 'pushd .. && rm -r other'
+run deny 'eval "rm -r ~/x"'
+run pass 'rm -rf {target,build}'
+run pass 'rm -rf target 2>/dev/null &> log'
 run pass 'rm -rf target'
 run pass "rm -rf $repo/target"
 run pass 'rm -rf */target'
