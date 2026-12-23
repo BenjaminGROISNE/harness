@@ -140,7 +140,7 @@ class Reader:
         lines = []
         while self.at < len(self.text):
             line = self.until("\n")
-            if (line.lstrip("\t") if tabs else line).rstrip("\r") == mark:
+            if (line.lstrip("\t") if tabs else line) == mark:
                 break
             lines.append(line)
         body = "\n".join(lines)
@@ -179,10 +179,10 @@ class Reader:
             elif char in "<>":
                 self.redirect(current, heredocs)
             else:
-                word, _ = self.word(current)
+                word, quoted = self.word(current)
                 if re.fullmatch(r"\d+|\{\w+\}", word) and self.text[self.at:self.at + 1] in ("<", ">"):
                     continue   # the number of a redirect: 2>
-                if all(before in WRAPPERS for before in current.words):
+                if not quoted and all(before in WRAPPERS for before in current.words):
                     if word == "case":
                         cases.append(depth)
                     elif word == "esac" and cases:
@@ -371,7 +371,9 @@ def main():
                     check_secret(word, folder)
             for pattern in braces(asked.get("glob") or ""):
                 name = os.path.basename(pattern)
-                if name.strip("*") and any(fnmatch.fnmatch(secret, name) for secret in SEARCHED):
+                if pattern.startswith("!") or not name.strip("*"):
+                    continue
+                if SECRET_NAME.fullmatch(name) or any(fnmatch.fnmatch(secret, name) for secret in SEARCHED):
                     raise Refused(f"{pattern} finds files that hold secrets, and an AI does not read them. {USER_CAN}")
     except Refused as why:
         print(why)

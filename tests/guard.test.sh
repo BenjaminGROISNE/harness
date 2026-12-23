@@ -96,6 +96,12 @@ is deny "$(ask "$real" Grep '{"pattern": "x", "glob": "**/.env*"}')" "Grep with 
 is deny "$(ask "$real" Grep '{"pattern": "x", "glob": "*.{md,key}"}')" "Grep with the glob *.{md,key}"
 is pass "$(ask "$real" Grep '{"pattern": ".env", "glob": "*.{md,json}"}')" "Grep for the text .env"
 is pass "$(ask "$real" Grep '{"pattern": "x", "glob": "**/*"}')" "Grep with the glob **/*"
+is pass "$(ask "$real" Grep '{"pattern": "x", "glob": "!*.key"}')" "Grep without *.key"
+for name in secrets.json .env.production '*.p12' .netrc; do
+    is deny "$(ask "$real" Grep "{\"pattern\": \"x\", \"glob\": \"$name\"}")" "Grep with the glob $name"
+done
+run deny $'cat <<EOF\nEOF\r\nx\nEOF\ncat .env'
+run deny 'X=$("case" x); cat .env'
 mkdir -p "$real/.claude"; echo '{"hooks":"$D/hooks/guard.sh"}' >"$real/.claude/settings.json"
 is deny "$(CLAUDE_PROJECT_DIR=$real ask "$real" Read '{"file_path": ".env"}')" "a project cannot switch the guard off"
 read_ deny .env
