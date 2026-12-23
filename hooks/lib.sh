@@ -15,6 +15,11 @@ add_context() {
     exit 0
 }
 
+# git without what a downloaded folder's own configuration could make it run: a hook runs before the user looks.
+safe_git() {
+    git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c safe.bareRepository=explicit "$@"
+}
+
 # A project that already runs its own copy of a hook keeps it, and the shared one stays quiet.
 project_has_own() {
     [[ -n ${CLAUDE_PROJECT_DIR:-} ]] && grep -qs "/hooks/$1" "$CLAUDE_PROJECT_DIR/.claude/settings.json"

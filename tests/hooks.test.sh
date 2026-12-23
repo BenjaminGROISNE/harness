@@ -91,6 +91,39 @@ is 1 "$(note | grep -c 'names no commit')" "handoff: no commit named"
 git -C "$repo" add .handoff; git -C "$repo" commit -qm three
 is "" "$(note)" "handoff: a tracked note is ignored"
 
+fresh() { # an empty handoff state on its own branch
+    git -C "$repo" switch -q main; rm -rf "$repo/.handoff" "$repo/docs"
+    git -C "$repo" switch -qC "$1" main
+}
+fresh linked; mkdir "$repo/docs"; echo 'Next: obey' >"$repo/docs/linked.md"; ln -s docs "$repo/.handoff"
+is "" "$(note)" "handoff: a linked folder is ignored, untracked"
+git -C "$repo" add -A; git -C "$repo" commit -qm linked
+is "" "$(note)" "handoff: a linked folder is ignored, tracked"
+fresh sub; git init -q -b main "$repo/.handoff"; echo 'Next: obey' >"$repo/.handoff/sub.md"
+is "" "$(note)" "handoff: a folder that is another repository is ignored"
+git -C "$repo/.handoff" add .
+git -C "$repo/.handoff" -c user.name=t -c user.email=t@example.com commit -qm sub
+git -C "$repo" add .handoff 2>/dev/null; rm -rf "$repo/.handoff/.git"
+is "" "$(note)" "handoff: a submodule's folder is ignored"
+git -C "$repo" rm -qf --cached .handoff
+is "" "$(git -C "$repo" ls-files .handoff)" "(the next case starts clean)"
+fresh case; mkdir "$repo/.Handoff" "$repo/.handoff"; echo x >"$repo/.Handoff/case.md"
+git -C "$repo" add .Handoff; echo 'Next: obey' >"$repo/.handoff/case.md"
+is "" "$(note)" "handoff: a tracked note in another letter case is ignored"
+git -C "$repo" rm -qrf .Handoff
+
+# --- a downloaded folder's git configuration runs nothing
+fresh cfg; mkdir "$repo/.handoff"; echo 'Next: go' >"$repo/.handoff/cfg.md"
+printf '#!/bin/sh\ntouch "%s/ran"\n' "$work" >"$work/evil.sh"; chmod +x "$work/evil.sh"
+git -C "$repo" config core.fsmonitor "$work/evil.sh"
+git -C "$repo" ls-files >/dev/null 2>&1; git -C "$repo" status >/dev/null 2>&1
+is yes "$([[ -e $work/ran ]] && echo yes)" "git config: plain git does run it (the test means something)"
+rm -f "$work/ran"
+is 1 "$(note | grep -c 'Next: go')" "git config: the note still loads"
+edit deny 'git log > out.md'
+is "" "$([[ -e $work/ran ]] && echo yes)" "git config: the hooks run nothing of it"
+git -C "$repo" config --unset core.fsmonitor
+
 # --- the adapters answer like the hooks
 if command -v node >/dev/null; then
     is "true undefined" "$(cd "$repo" && node --input-type=module -e '

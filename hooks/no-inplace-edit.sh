@@ -39,8 +39,8 @@ in_repository() { # $1: a path as written in the command
     [[ $path == /* ]] || path=$cwd/$path
     dir=$(dirname "$path")
     [[ -d $dir ]] || return 1
-    git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
-    ! git -C "$dir" check-ignore -q "$path"
+    safe_git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
+    ! safe_git -C "$dir" check-ignore -q "$path"
 }
 
 src='[^ ;&|<>]*\.(java|md|xml|json|ya?ml|toml|properties|css|html|fxml|kt|py|ts|tsx|js|sh|env)'

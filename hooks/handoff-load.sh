@@ -11,19 +11,23 @@ case $(jq -r '.source // "startup"' <<<"$input") in startup | clear) ;; *) exit 
 cwd=$(jq -r '.cwd // empty' <<<"$input")
 [[ -d $cwd ]] || cwd=$PWD
 
-root=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || exit 0
-branch=$(git -C "$root" symbolic-ref --quiet --short HEAD) || exit 0
+root=$(safe_git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || exit 0
+branch=$(safe_git -C "$root" symbolic-ref --quiet --short HEAD) || exit 0
 name=.handoff/${branch//\//-}.md
 [[ -f $root/$name && ! -L $root/$name ]] || exit 0
-git -C "$root" ls-files --error-unmatch "$name" >/dev/null 2>&1 && exit 0
+# The folder itself must be the user's too: not a link, not another repository, and nothing of it tracked, in any case
+# (.Handoff is the same folder on some disks). If git cannot say, the note is not loaded.
+[[ ! -L $root/.handoff && ! -e $root/.handoff/.git ]] || exit 0
+tracked=$(safe_git -C "$root" ls-files -- ':(icase).handoff' 2>/dev/null) || exit 0
+[[ -z $tracked ]] || exit 0
 
 written=$(grep -m1 -oiE '^Commit: *[0-9a-f]{7,40}' "$root/$name" | grep -oE '[0-9a-f]{7,40}$')
-head=$(git -C "$root" rev-parse HEAD 2>/dev/null)
+head=$(safe_git -C "$root" rev-parse HEAD 2>/dev/null)
 if [[ -z $written ]]; then
     age="It names no commit: check it against the repository first."
 elif [[ $head == "$written"* ]]; then
     age="It was written for the current commit."
-elif count=$(git -C "$root" rev-list --count "$written..HEAD" 2>/dev/null); then
+elif count=$(safe_git -C "$root" rev-list --count "$written..HEAD" 2>/dev/null); then
     age="It may be out of date: it was written for $written, and $count commit(s) came since. Check git log first."
 else
     age="It may be out of date: its commit $written is not in this repository."
