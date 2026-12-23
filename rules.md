@@ -21,7 +21,7 @@ They apply to every project. A project's own `CLAUDE.md` or `AGENTS.md`, and a c
 1. Build only this phase.
 2. Check that it compiles, then run the tests of what changed. The whole suite runs once, at the plan's end.
 3. Review the diff and fix what is confirmed.
-4. Commit, one commit per repository. Never push unless asked.
+4. Commit, one commit per repository. Never push unless asked, and never skip a commit's checks (`--no-verify`).
 5. Write the recap and the handoff note, then stop.
 
 ## Editing
