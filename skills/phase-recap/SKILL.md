@@ -8,6 +8,19 @@ description: Write the end-of-phase recap — what changed (behaviours, commit h
 Run after the phase is committed. The recap is the turn's last output; nothing is done after it. For a plan's last phase,
 run the whole build first: earlier phases were committed on their own tests only.
 
+## 0. The documents
+
+They were checked before the phase's commit, as the rules ask. If they were not, do it now, in each repository the phase
+changed, with the commit it started from (`docs.py` is in the harness's `checks` folder, two above this skill's real path):
+
+```bash
+python3 <harness>/checks/docs.py --since <commit> <repository>
+```
+
+Read each document it says to read again, where it names the changed file, and fix the words that are no longer true. This
+late, the fix is a commit of its own; in a submodule, move the pointer again. Problems older than the phase go under
+*Left open*.
+
 ## 1. Collect the commits
 
 The commits this session made, in the root repository and in each submodule it moved:

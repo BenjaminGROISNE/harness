@@ -41,6 +41,14 @@ They apply to every project. A project's own `CLAUDE.md` or `AGENTS.md`, and a c
 - Do the work in this session. Start other agents only when asked.
 - Never wait idle on a long command: run it in the background and go on with what doesn't need it.
 
+## Documentation
+
+- A change of behaviour, command, setting or file name changes the documents that tell of it, in the same commit.
+- Write a fact in one place and point to it from the others. State what is true now: what was, belongs to the changelog.
+- Replace or delete what is out of date; don't add a correction under it.
+- Before a phase's commit, run the harness's `checks/docs.py --since HEAD` (beside this file's real path) in each
+  repository changed. Read what it says to read again, and fix what this phase made untrue.
+
 ## Honesty
 
 - Say a check passed only if it ran in this turn. Give a failure its decisive line. Name every step you skipped.

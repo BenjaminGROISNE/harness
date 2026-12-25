@@ -37,6 +37,7 @@ In Claude Code they are named `/harness:<skill>`, so a project's own `/test` kee
 | `quick-check` | Compile check of the changed files, through the IDE when it is connected |
 | `test` | One module's or one test's run; totals and failures only |
 | `unused-imports` | Removes the unused imports of changed Java files |
+| `docs-cleanup` | One pass over a project's documents, on a branch of its own; it asks before it drops a decision or changes a rule |
 | `init-rules` | Writes a project's build and test commands into its own rules file |
 
 ## Hooks
@@ -70,6 +71,20 @@ checks/install.sh --uninstall ~/path/to/repository
 - A tool that is missing, or slower than 20 seconds (`HARNESS_CHECK_SECONDS`), is named and lets the commit through.
 - It writes only in `.git/hooks`. A pre-commit hook that was there is kept and runs first.
 - Types, builds and tests are left to CI. `git commit --no-verify` skips the checks: that is the user's decision.
+
+## Documentation that stays true
+
+1. The rules ask that a change and its documents go in one commit.
+2. Before a phase's commit, `python3 checks/docs.py --since HEAD <repository>` runs. It finds links and file
+   names that lead nowhere and rule files over 200 lines, and lists the documents that name a changed file, to be read again.
+   A `.docsignore` at the repository's root leaves records of the past out.
+3. A planned `docs-cleanup` session does what no check can: repeated and outdated text. With
+   [Orca](https://github.com/stablyai/orca), once a week, each time in a worktree of its own:
+
+```bash
+orca-ide automations create --name "Docs cleanup" --trigger weekly --day 0 --time 06:00 --provider claude \
+  --repo path:<repository> --workspace-mode new-per-run --prompt "Use the docs-cleanup skill of the harness."
+```
 
 ## At work
 
