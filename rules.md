@@ -12,6 +12,8 @@ They apply to every project. A project's own `CLAUDE.md` or `AGENTS.md`, and a c
 
 - Ask before planning when the answer changes what gets built, recommendation first. Routine calls are yours: pick, say
   so, go on.
+- Before you design something, search for a maintained library, tool or open standard that already does it, and reuse it.
+  Check its licence and that it fits. Write your own only for what none covers, and say in the plan what you looked at.
 - Never ask again what the user already decided, and never replace their choice with yours.
 - A plan has a context, numbered phases with how each is checked, and a final check. `(ask)` marks a phase that needs a
   decision.
