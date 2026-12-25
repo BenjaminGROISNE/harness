@@ -1,8 +1,13 @@
-"""Decides for guard.sh whether a tool call must be refused: prints the reason, or nothing.
+"""Decides for guard.sh whether a tool call must be refused, or needs the user's yes: prints "deny" or "ask" and, on the
+next line, the reason; or nothing.
 
-Three things are refused: printing a file that holds secrets, a force push, and deleting outside the project. The command
-is read, never run. What its text does not say goes through: a path in a variable, what a script or a program does
-inside, a search through a whole folder that happens to hold a secret file.
+Three things are refused: printing a file that holds secrets, a force push, and deleting outside the project. A command
+that destroys work, or does what cannot be taken back, needs a yes (risk). The command is read, never run. What its text
+does not say goes through: a path in a variable, what a script or a program does inside, a search through a whole folder
+that happens to hold a secret file.
+
+HARNESS_ASKED may name a file: each command that needs a yes is added to it as a line of JSON, for a program that runs
+the AI and answers its permission requests. "final" is true for what only the user may allow.
 """
 import fnmatch
 import glob
@@ -46,6 +51,13 @@ MOST = 5000   # names a pattern may stand for
 
 class Refused(Exception):
     pass
+
+
+RISKS = []   # what the command does that needs a yes, as (reason, only the user may allow it)
+
+
+def risky(why, final=False):
+    RISKS.append((why, final))
 
 
 class Command:
@@ -308,9 +320,113 @@ def files_read(name, words):
     return files if given else files[1:]
 
 
-def check_words(words, folder, root, remote):
+def has(words, *options):
+    """Whether an option is there: a long one with or without its value, a letter also inside a cluster (-fd)."""
+    for word in words:
+        for option in options:
+            if word == option or (option.startswith("--") and word.startswith(option + "=")):
+                return True
+            if len(option) == 2 and re.fullmatch(r"-[a-zA-Z]+", word) and option[1] in word:
+                return True
+    return False
+
+
+def git_risk(rest, folder):
+    verb, rest = rest[0], rest[1:]
+    plain = [word for word in rest if not word.startswith("-")]
+    first = plain[0] if plain else ""
+    # `git checkout notes.txt` takes a file back, `git checkout main` a branch: only the folder says which.
+    files = verb == "checkout" and folder and not has(rest, "-b", "-B", "--orphan") \
+        and any(os.path.exists(absolute(word, folder) or "") for word in plain)
+    if verb == "reset" and has(rest, "--hard"):
+        risky("git reset --hard drops uncommitted changes")
+    elif verb == "clean" and has(rest, "-f", "--force") and not has(rest, "-n", "--dry-run"):
+        # What git ignores is what nobody sees in its status: a .env, a local configuration, data.
+        risky("git clean deletes files git does not have", final=has(rest, "-x", "-X"))
+    elif verb == "submodule" and first == "foreach" and len(plain) > 2 and plain[1] == "git":
+        git_risk(rest[rest.index("git") + 1:], None)
+    elif (verb == "checkout" and has(rest, "-B")) or (verb == "switch" and has(rest, "-C", "--force-create")) \
+            or (verb == "branch" and has(rest, "-f", "--force", "-M") and not has(rest, "-d", "--delete")):
+        risky("it moves a branch, whose own commits may be lost")
+    elif (verb == "checkout" and ("--" in rest or "." in rest or files or has(rest, "-f", "--force"))) \
+            or (verb == "switch" and has(rest, "-f", "--force", "--discard-changes")) \
+            or (verb == "restore" and not (has(rest, "--staged", "-S") and not has(rest, "--worktree", "-W"))):
+        risky(f"git {verb} drops uncommitted changes")
+    elif verb == "stash" and first in ("drop", "clear"):
+        risky(f"git stash {first} deletes stashed work")
+    elif verb == "branch" and (has(rest, "-D") or (has(rest, "-d", "--delete") and has(rest, "-f", "--force"))):
+        risky("it deletes a branch that may not be merged")
+    elif verb == "worktree" and first == "remove" and has(rest, "-f", "--force"):
+        risky("it deletes a worktree with its uncommitted changes")
+    elif verb == "push" and (has(rest, "-d", "--delete", "--prune", "--mirror") or any(word.startswith(":") for word in plain[1:])):
+        risky("it deletes a branch or a tag on the server", final=True)
+    elif verb in ("filter-branch", "filter-repo") or (verb == "reflog" and first in ("expire", "delete")) \
+            or (verb == "gc" and has(rest, "--prune")) or (verb == "update-ref" and has(rest, "-d")):
+        risky(f"git {verb} can lose commits for good", final=True)
+
+
+SQL_LOSS = re.compile(r"\b(drop\s+(table|database|schema|view|index)|truncate\s+(table\s+)?\w|delete\s+from\s+[\w.\"`]+\s*(;|$))",
+                      re.I)
+SQL_CLIENTS = {"psql", "mysql", "mariadb", "sqlite3", "mongosh", "duckdb"}
+PUBLISHERS = {("npm", "publish"), ("pnpm", "publish"), ("yarn", "publish"), ("bun", "publish"), ("cargo", "publish"),
+              ("twine", "upload"), ("gem", "push"), ("docker", "push"), ("podman", "push")}
+DISK_TOOLS = {"wipefs", "fdisk", "sfdisk", "parted", "blkdiscard"}
+
+
+def risk(name, words, plain, fed, folder, remote):
+    """What needs a yes: it destroys work, or cannot be taken back."""
+    rest, first = words[1:], plain[0] if plain else ""
+    second = plain[1] if len(plain) > 1 else ""
+    if "--help" in rest or any(word in ("--dry-run", "--dry-run=client", "--dry-run=server") for word in rest):
+        return
+    if name == "git":
+        rest = after_options(rest, GIT_VALUES)
+        if rest:
+            git_risk(rest, folder)
+    elif name == "rm":
+        if remote and has(rest, "-r", "-R", "--recursive"):
+            risky("it deletes a folder on another machine")
+        elif any(word.rstrip("/").endswith(".git") for word in plain):
+            risky("it deletes a git repository's history", final=True)
+        elif has(rest, "-r", "-R", "--recursive") and any(word in ("*", "./*") for word in plain):
+            risky("it deletes everything in the folder")
+    elif name in ("docker", "podman", "docker-compose"):
+        if ("prune" in plain and first in ("system", "volume")) or (first == "volume" and second in ("rm", "remove")) \
+                or ("down" in plain and has(rest, "-v", "--volumes")):
+            risky("it deletes a container's stored data", final=True)
+    elif name in SQL_CLIENTS:
+        if any(SQL_LOSS.search(text) or "dropDatabase(" in text for text in [*rest, *fed]):
+            risky("it deletes data from a database", final=True)
+    elif name == "dropdb" or (name == "redis-cli" and any(word.lower() in ("flushall", "flushdb") for word in plain)):
+        risky("it deletes data from a database", final=True)
+    elif name == "find" and "-delete" in rest and not any(re.match(r"-i?(name|path|regex|wholename)$", w) for w in rest):
+        risky("it deletes every file it finds")
+    elif name.startswith("mkfs") or name in DISK_TOOLS or (name == "dd" and any(w.startswith("of=/dev/") for w in rest)):
+        risky("it writes over a disk", final=True)
+    elif name == "adb" and re.search(r"\bpm clear\b", " ".join(rest)):
+        risky("it erases an app's data, such as a game's progress", final=True)
+    elif name == "emulator" and has(rest, "-wipe-data"):
+        risky("it erases an emulator's data", final=True)
+    elif name == "gh":
+        deletes = second in ("delete", "archive", "delete-asset")
+        if deletes or (first == "release" and second in ("create", "edit")) \
+                or (first == "repo" and second == "edit" and has(rest, "--visibility")) \
+                or (first == "api" and re.search(r"(-X|--method)[ =]?DELETE\b", " ".join(rest), re.I)):
+            risky("it deletes or publishes something on GitHub", final=True)
+    elif (name in ("mvn", "mvnw") and any(re.match(r"deploy($|:)", word) for word in plain)) \
+            or (name in ("gradle", "gradlew") and any(word.split(":")[-1] == "publish" for word in plain)) or (name, first) in PUBLISHERS or (name, first) == ("sluice", "release"):
+        risky("it publishes, which cannot be taken back", final=True)
+    elif (name == "terraform" and first in ("destroy", "apply")) or (name == "kubectl" and "delete" in plain[:3]):
+        risky("it changes or deletes what runs on a server", final=True)
+
+
+def check_words(words, folder, root, remote, fed=()):
     name = os.path.basename(words[0])
     plain = [word for word in words[1:] if not word.startswith("-")]
+    known = len(RISKS)
+    risk(name, words, plain, fed, folder, remote)
+    if remote:   # nobody here can see what would be lost there
+        RISKS[known:] = [(why, True) for why, _ in RISKS[known:]]
     if name in PRINTERS or name in PATTERN_FIRST:
         for word in files_read(name, words[1:]):
             check_secret(word, folder)
@@ -353,7 +469,7 @@ def check(commands, folder, root, remote):
             plain = after_options(words[1:], [])
             folder = absolute(plain[0], folder) if plain else HOME
             continue
-        check_words(words, folder, root, remote)
+        check_words(words, folder, root, remote, command.fed)
         if name in SHELLS or name == "ssh":
             for text in command.fed:
                 check_text(text, None if name == "ssh" else folder, root, remote or name == "ssh")
@@ -372,6 +488,18 @@ def check_search(pattern):
         raise Refused(f"{pattern} finds files that hold secrets, and an AI does not read them. {USER_CAN}")
 
 
+def note(command, why, final):
+    """For the program that runs the AI, if there is one; it does without when this fails."""
+    path = os.environ.get("HARNESS_ASKED")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as noted:
+            noted.write(json.dumps({"command": command, "why": why, "final": final}) + "\n")
+    except OSError:
+        pass
+
+
 def main():
     call = json.load(sys.stdin)
     asked = call.get("tool_input") or {}
@@ -387,10 +515,14 @@ def main():
             # One glob may hold several patterns, set apart by spaces or commas.
             for pattern in re.split(r"[\s,]+", " ".join(braces(asked.get("glob") or ""))):
                 check_search(pattern)
+        if RISKS:
+            why = "; ".join(dict.fromkeys(reason for reason, _ in RISKS))
+            note(asked.get("command"), why, any(final for _, final in RISKS))
+            print(f"ask\n{why}")
     except Refused as why:
-        print(why)
+        print(f"deny\n{why}")
     except Exception as problem:   # a command that cannot be read is not waved through
-        print(f"the guard could not read this command ({type(problem).__name__}). Write it more simply. {USER_CAN}")
+        print(f"deny\nthe guard could not read this command ({type(problem).__name__}). Write it more simply. {USER_CAN}")
 
 
 if __name__ == "__main__":

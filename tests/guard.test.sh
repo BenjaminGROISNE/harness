@@ -159,9 +159,45 @@ run pass 'rm -rf /tmp/x /var/tmp/y'
 run pass 'rm -rf ~/.cache/x'
 run pass 'find . -name "*.class" -delete'
 run pass 'rm -rf "$UNKNOWN/x"'
-run pass "ssh me@192.0.2.1 'rm -rf /srv/old'"
+run ask "ssh me@192.0.2.1 'rm -rf /srv/old'"
+run pass "ssh me@192.0.2.1 'rm /srv/old.txt'"
 run pass 'echo "unfinished'
 run deny 'rm -r home/Documents' "$real"
 run pass 'rm home' "$real"
+
+# --- what destroys work, or cannot be taken back, needs a yes
+for command in 'git reset --hard' 'git add x && git reset --hard HEAD~1' 'rtk git reset --hard' 'git clean -fd' \
+    'git checkout -- a.txt' 'git checkout .' 'git checkout -f main' 'git switch --discard-changes main' 'git restore a.txt' \
+    'git restore --staged --worktree a.txt' 'git stash drop' 'git stash clear' 'git branch -D x' 'git branch -df x' \
+    'git worktree remove --force ../x' 'git push origin --delete x' 'git push origin :x' 'git filter-branch x' \
+    'git reflog expire --all' 'git gc --prune=now' 'rm -rf .git' 'rm -rf *' 'docker compose down -v' \
+    'docker volume rm db' 'docker system prune -af' 'psql -c "DROP TABLE users"' $'psql <<EOF\ndelete from users;\nEOF' \
+    'sudo mkfs.ext4 /dev/sdb1' 'dd if=x.iso of=/dev/sdb' 'adb shell pm clear com.game' 'emulator -avd x -wipe-data' \
+    'gh repo delete x' 'gh release create v1' 'gh api -X DELETE /repos/a/b' 'mvn -B deploy' 'npm publish' \
+    'git submodule foreach git reset --hard' 'git switch -C main origin/main' 'git checkout -B x origin/x' \
+    'git branch -f main HEAD~3' 'git clean -fdx' 'find . -type f -delete' 'mvn deploy:deploy-file' './gradlew :lib:publish' \
+    'kubectl -n prod delete pod x' 'dropdb x' 'redis-cli flushall' 'mongosh --eval "db.dropDatabase()"' \
+    'sluice release --sdk 1.2.0' 'terraform destroy' 'bash -c "git reset --hard"' 'X=$(git stash drop)'; do
+    run ask "$command"
+done
+for command in 'git reset HEAD a.txt' 'git reset --soft HEAD~1' 'git clean -nd' 'git checkout main' 'git checkout -b x' \
+    'git restore --staged a.txt' 'git stash' 'git stash pop' 'git branch -d x' 'git push origin x:x' 'git gc' \
+    'git commit -m "git reset --hard"' 'docker compose down' 'docker rm x' 'psql -c "select 1"' \
+    'psql -c "delete from users where id = 1"' 'dd if=/dev/zero of=x.img' 'gh release view v1' 'gh pr create' \
+    'sluice release --help' 'npm publish --dry-run' 'kubectl delete pod x --dry-run=client' 'git submodule foreach git status' \
+    'mvn -B package' 'npm install' 'sluice preview' 'adb shell pm list packages'; do
+    run pass "$command"
+done
+run ask 'git checkout HEAD~1 sub' "$real"
+run ask 'git checkout sub' "$real"
+run pass 'git checkout -b sub' "$real"
+run pass 'git checkout "$branch"' "$real"
+run deny 'git reset --hard; cat .env'
+is deny "$(unset CLAUDE_PROJECT_DIR; ask "$repo" Bash '{"command": "git reset --hard"}')" "an AI that cannot ask is refused"
+HARNESS_ASKED=$work/asked run ask 'git reset --hard'
+HARNESS_ASKED=$work/asked run ask 'npm publish'
+HARNESS_ASKED=$work/asked run ask "ssh me@192.0.2.1 'git clean -fd'"
+HARNESS_ASKED=$work/asked run pass 'git status'
+is "git reset --hard false npm publish true ssh me@192.0.2.1 'git clean -fd' true" "$(jq -rs 'map("\(.command) \(.final)") | join(" ")' "$work/asked")" "what was asked is noted"
 
 exit $fail

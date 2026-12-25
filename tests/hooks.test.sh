@@ -159,6 +159,10 @@ if command -v node >/dev/null; then
         const why = (...call) => check(...call)?.match(/secret/)[0]
         console.log(why("read", { path: ".env" }), why("bash", { command: "cat .env" }), why("read", { path: "a.md" }))' \
         "$here")" "adapter: the guard sees reads and commands"
+    is "refused" "$(cd "$repo" && CLAUDE_PROJECT_DIR=$repo node --input-type=module -e '
+        const { check } = await import(process.argv[1] + "/adapters/run-hooks.js")
+        console.log(check("bash", { command: "git reset --hard" }) ? "refused" : "passed")' \
+        "$here")" "adapter: what Claude would ask about is refused"
     is "refused passed" "$(cd "$repo" && node --input-type=module -e '
         const plugin = (await import(process.argv[1] + "/adapters/opencode.js")).default
         let hook; await plugin.setup({ tool: { hook: async (_, f) => { hook = f } } })

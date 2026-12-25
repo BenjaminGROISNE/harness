@@ -8,7 +8,9 @@ const hooks = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "..", 
 
 // The hook's reason for refusing, or undefined. A hook that cannot run never blocks the work.
 function refusal(script, call) {
-  const run = spawnSync("bash", [join(hooks, script)], { input: JSON.stringify(call), encoding: "utf8", timeout: 5000 })
+  // Set only inside Claude Code, where the guard may ask. Here nobody would be asked, so it must refuse.
+  const { CLAUDE_PROJECT_DIR, ...env } = process.env
+  const run = spawnSync("bash", [join(hooks, script)], { input: JSON.stringify(call), encoding: "utf8", timeout: 5000, env })
   try {
     const answer = JSON.parse(run.stdout).hookSpecificOutput
     return answer.permissionDecision === "deny" ? answer.permissionDecisionReason : undefined

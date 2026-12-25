@@ -9,6 +9,13 @@ deny() {
     exit 0
 }
 
+# ask_user <reason>: the tool call waits for the user's yes, in auto mode too.
+ask_user() {
+    jq -n --arg why "$1" \
+        '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $why}}'
+    exit 0
+}
+
 # add_context <event> <text>: tells the AI something without refusing anything.
 add_context() {
     jq -n --arg event "$1" --arg text "$2" '{hookSpecificOutput: {hookEventName: $event, additionalContext: $text}}'
