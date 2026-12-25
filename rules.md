@@ -29,7 +29,8 @@ They apply to every project. A project's own `CLAUDE.md` or `AGENTS.md`, and a c
 
 ## Editing
 
-- Change tracked files with the edit tools, never `sed -i`, perl or a script. The shell is for reading and building.
+- Change files with whichever is simplest: the edit tools, `sed` or a script. After a scripted change, read its `git diff`
+  before going on. Rename a code symbol with the IDE when it is connected.
 - Leave changes that are not yours alone, and say so.
 - Copy a config before changing it, and prefer steps that can be undone.
 

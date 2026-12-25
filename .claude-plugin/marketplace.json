@@ -15,7 +15,7 @@
     },
     {
       "name": "harness-hooks",
-      "description": "Hooks: no in-place shell edits, ranges on long files, no idle waiting, handoff note at the start.",
+      "description": "Hooks: a guard on destructive commands, ranges on long files, no idle waiting, handoff note at the start.",
       "source": "./hooks",
       "category": "productivity"
     }

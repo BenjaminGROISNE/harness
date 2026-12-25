@@ -44,7 +44,6 @@ In Claude Code they are named `/harness:<skill>`, so a project's own `/test` kee
 | Hook | What it does | Claude Code | Codex | opencode, Pi |
 |---|---|---|---|---|
 | `guard` | Refuses printing a secret file (`.env`, private keys, saved logins), a force push, and deleting outside the project (`/tmp` and `~/.cache` excepted). Asks you before a command that destroys work (`git reset --hard`, `git clean`, a stash or an unmerged branch deleted, a container's data) or cannot be taken back (a release, a delete on a server or in a database) | yes | shell only; it refuses where it would ask | yes; it refuses where it would ask |
-| `no-inplace-edit` | Refuses `sed -i` and shell writes into a repository's files, so every change shows as a diff | yes | yes | yes |
 | `read-range-hint` | Stops the first whole read of a file over 300 lines, and asks for a range | yes | shell reads | yes |
 | `handoff-load` | Gives the branch's handoff note to a new session | yes | yes | the rules say to read it |
 | `background-work` | Reminds the AI to keep working during a long command | yes | no | no |

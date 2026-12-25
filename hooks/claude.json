@@ -8,12 +8,6 @@
         ]
       },
       {
-        "matcher": "Bash",
-        "hooks": [
-          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/no-inplace-edit.sh\"", "timeout": 10 }
-        ]
-      },
-      {
         "matcher": "Read|Bash",
         "hooks": [
           { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/read-range-hint.sh\"", "timeout": 10 }

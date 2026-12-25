@@ -18,38 +18,6 @@ git -C "$repo" init -q -b main
 git -C "$repo" config user.email t@example.com; git -C "$repo" config user.name t
 echo build/ >"$repo/.gitignore"
 
-# --- no-inplace-edit
-edit() { # <deny|pass> <command>
-    is "$1" "$(jq -n --arg c "$2" --arg d "$repo" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}' \
-        | "$here/hooks/no-inplace-edit.sh" | answer)" "edit: ${2%%$'\n'*}"
-}
-edit deny 'sed -i s/a/b/ x.java'
-edit pass 'sed -n 1,5p x.java'
-edit deny 'cd a && sed -E -i.bak s/a/b/ pom.xml'
-edit deny 'perl -pi -e s/a/b/ f.md'
-edit deny $'cat > a.md <<EOF\nbody\nEOF'
-edit deny 'cat x > "a.md"'
-edit pass 'echo hi > /tmp/x.md'
-edit pass 'echo hi > "/tmp/x.md"'
-edit pass 'mvn test 2>&1 | tee /tmp/claude-1000/log.txt'
-edit deny 'git log > out.md'
-edit deny 'git log | tee -a out.md'
-edit pass 'echo x 2>&1 >/dev/null'
-edit pass "echo hi > $work/plain/x.md"
-edit pass 'echo hi > build/x.json'
-edit pass 'echo hi > $OUT/x.json'
-edit deny $'git commit -m "$(cat <<\'EOF\'\nmentions sed -i and > x.md\nEOF\n)" && sed -i s/a/b/ y.java'
-edit pass $'git commit -m "$(cat <<\'EOF\'\nmentions sed -i and > x.md\nEOF\n)" && git log -1'
-edit deny $'jq . <<<"$x"\ngit log > out.md'
-edit deny $'python3 - <<EOF\nopen("a.java", "w").write("x")\nEOF'
-edit pass $'python3 - <<EOF\nprint(open("a.java").read())\nEOF'
-
-# --- a project with its own copy keeps it
-mkdir -p "$repo/.claude"; echo '{"hooks":{"x":"$D/tools/hooks/no-inplace-edit.sh"}}' >"$repo/.claude/settings.json"
-is pass "$(jq -n '{tool_input: {command: "sed -i s/a/b/ x.java"}}' \
-    | CLAUDE_PROJECT_DIR=$repo "$here/hooks/no-inplace-edit.sh" | answer)" "edit: the project's own hook wins"
-rm -r "$repo/.claude"
-
 # --- read-range-hint
 seq 400 >"$work/long.txt"; seq 10 >"$work/short.txt"; seq 400 >"$work/long file.txt"
 read_() { # <deny|pass> <name> <tool> <input json>
@@ -65,6 +33,13 @@ rm -rf "$TMPDIR"/harness-*
 read_ deny "cat of a long file, relative" Bash '{"command": "cd x; cat long.txt"}'
 read_ pass "cat into a pipe seen before" Bash '{"command": "cat long.txt | head"}'
 read_ pass "a missing file" Read '{"file_path": "/nowhere/x"}'
+
+# --- a project with its own copy keeps it
+rm -rf "$TMPDIR"/harness-*
+mkdir -p "$repo/.claude"; echo '{"hooks":{"x":"$D/tools/hooks/read-range-hint.sh"}}' >"$repo/.claude/settings.json"
+CLAUDE_PROJECT_DIR=$repo read_ pass "the project's own hook wins" Read "{\"file_path\": \"$work/long.txt\"}"
+rm -r "$repo/.claude"
+read_ deny "without it the shared one answers" Read "{\"file_path\": \"$work/long.txt\"}"
 
 # --- background-work
 is "PostToolUse" "$(echo '{"tool_input":{"run_in_background":true}}' | "$here/hooks/background-work.sh" \
@@ -126,7 +101,6 @@ git -C "$repo" ls-files >/dev/null 2>&1; git -C "$repo" status >/dev/null 2>&1
 is yes "$([[ -e $work/ran ]] && echo yes)" "git config: plain git does run it (the test means something)"
 rm -f "$work/ran"
 is 1 "$(note | grep -c 'Next: go')" "git config: the note still loads"
-edit deny 'git log > out.md'
 is "" "$([[ -e $work/ran ]] && echo yes)" "git config: the hooks run nothing of it"
 git -C "$repo" config --unset core.fsmonitor
 
@@ -151,7 +125,7 @@ if command -v node >/dev/null; then
     is "true undefined" "$(cd "$repo" && node --input-type=module -e '
         const pi = (await import(process.argv[1] + "/adapters/pi.js")).default
         let hook; pi({ on: (_, f) => { hook = f } })
-        const a = await hook({ toolName: "bash", input: { command: "sed -i s/a/b/ x.md" } }, { cwd: process.cwd() })
+        const a = await hook({ toolName: "bash", input: { command: "git push --force" } }, { cwd: process.cwd() })
         const b = await hook({ toolName: "bash", input: { command: "ls" } }, { cwd: process.cwd() })
         console.log(a.block, b)' "$here")" "adapter: Pi"
     is "secret secret undefined" "$(cd "$repo" && node --input-type=module -e '
@@ -167,6 +141,6 @@ if command -v node >/dev/null; then
         const plugin = (await import(process.argv[1] + "/adapters/opencode.js")).default
         let hook; await plugin.setup({ tool: { hook: async (_, f) => { hook = f } } })
         const run = (command) => { try { hook({ tool: "bash", input: { command }, sessionID: "s" }); return "passed" } catch { return "refused" } }
-        console.log(run("sed -i s/a/b/ x.md"), run("ls"))' "$here")" "adapter: opencode"
+        console.log(run("git push --force"), run("ls"))' "$here")" "adapter: opencode"
 fi
 exit $fail

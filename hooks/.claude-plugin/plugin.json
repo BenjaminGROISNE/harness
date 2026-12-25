@@ -1,6 +1,6 @@
 {
   "name": "harness-hooks",
-  "description": "Refuses reading secret files, force pushes, deletions outside the project and in-place shell edits, asks for ranges on long files, keeps work going during long commands, loads the handoff note.",
+  "description": "Refuses reading secret files, force pushes and deletions outside the project, asks for ranges on long files, keeps work going during long commands, loads the handoff note.",
   "author": {
     "name": "BenjaminGROISNE",
     "url": "https://github.com/BenjaminGROISNE"

@@ -24,7 +24,7 @@ export function check(tool, input, session, cwd = process.cwd()) {
   const base = { session_id: session, cwd }
   if (typeof input?.command === "string") {
     const call = { ...base, tool_name: "Bash", tool_input: { command: input.command } }
-    return refusal("guard.sh", call) ?? refusal("no-inplace-edit.sh", call) ?? refusal("read-range-hint.sh", call)
+    return refusal("guard.sh", call) ?? refusal("read-range-hint.sh", call)
   }
   const path = input?.filePath ?? input?.path
   if (tool === "grep") {
